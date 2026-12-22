@@ -412,6 +412,7 @@ h2 {
   min-height: 0;
   display: grid;
   gap: 8px;
+  align-content: start;
 }
 
 .rank-list li {

@@ -63,6 +63,7 @@
     raf: 0,
     beatAudio: null,
     sfxPool: null,
+    sfxPlayers: null,
     htmlUnlocked: false,
     beatTimer: 0,
     beatStep: 0,
@@ -116,12 +117,7 @@
       const sample = clamp(samples[i], -1, 1);
       view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
     }
-    const bytes = new Uint8Array(buffer);
-    let binary = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) {
-      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-    }
-    return `data:audio/wav;base64,${btoa(binary)}`;
+    return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
   }
 
   function waveSample(type, freq, time) {
@@ -261,19 +257,46 @@
     return state.beatAudio;
   }
 
+  function getSfxPlayer(url) {
+    if (!state.sfxPlayers) state.sfxPlayers = {};
+    if (!state.sfxPlayers[url]) {
+      const audio = makePlayer(false);
+      audio.src = url;
+      audio.load();
+      state.sfxPlayers[url] = audio;
+    }
+    return state.sfxPlayers[url];
+  }
+
+  function preloadRaceSounds() {
+    getBeatAudio();
+    [
+      [220, 0.1, "square", 0.1],
+      [740, 0.1, "square", 0.1],
+      [420, 0.12, "triangle", 0.09],
+      [660, 0.12, "triangle", 0.09],
+      [520, 0.18, "square", 0.04],
+      [780, 0.22, "square", 0.04],
+      [740, 0.12, "triangle", 0.14],
+    ].forEach(([freq, duration, type, gain]) => {
+      getSfxPlayer(toneUrl(freq, duration, type, gain));
+    });
+  }
+
+  function sfxPlayers() {
+    return Object.values(state.sfxPlayers || {});
+  }
+
   function playHtml(url) {
     if (state.muted) return;
-    if (!state.sfxPool) state.sfxPool = [];
-    let audio = state.sfxPool.find((item) => item.paused || item.ended);
-    if (!audio) {
-      if (state.sfxPool.length >= 8) audio = state.sfxPool[0];
-      else {
-        audio = makePlayer(false);
-        state.sfxPool.push(audio);
-      }
+    const audio = getSfxPlayer(url);
+    try {
+      if (!audio.paused) audio.pause();
+      if (audio.currentTime > 0.001) audio.currentTime = 0;
+    } catch (err) {
+      /* Safari may reject currentTime before metadata */
     }
     audio.muted = false;
-    audio.src = url;
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === "function") playPromise.catch(() => {});
   }
@@ -302,6 +325,7 @@
       sfx.src = toneUrl(740, 0.1, "triangle", 0.12);
       state.sfxPool.push(sfx);
     }
+    preloadRaceSounds();
     if (state.htmlUnlocked) {
       if (state.beatOn && beat.paused) {
         beat.muted = state.muted;
@@ -310,7 +334,8 @@
       }
       return Promise.resolve();
     }
-    return Promise.all([unlockPlayer(beat), unlockPlayer(state.sfxPool[0])]).then(() => {
+    const players = [beat, ...state.sfxPool, ...sfxPlayers()];
+    return Promise.all(players.map((audio) => unlockPlayer(audio))).then(() => {
       state.htmlUnlocked = true;
     });
   }
@@ -321,7 +346,8 @@
 
   function tone(freq, duration, type = "sine", gain = 0.08) {
     if (state.muted) return;
-    playHtml(toneUrl(freq, duration, type, gain));
+    const url = toneUrl(freq, duration, type, gain);
+    window.setTimeout(() => playHtml(url), 0);
   }
 
   function startBeat() {
@@ -881,6 +907,18 @@
     return { width, height };
   }
 
+  function warmRaceText(view) {
+    const width = view.width || canvas.clientWidth || 320;
+    ctx.save();
+    ctx.globalAlpha = 0.02;
+    EVENTS.forEach((event, index) => {
+      drawCaption(event.text, width / 2, 18 + index * 16, width);
+    });
+    ctx.font = "800 16px sans-serif";
+    ctx.fillText("ZzFINISH", 8, 16);
+    ctx.restore();
+  }
+
   function drawTrack(view, racers, time) {
     const { width, height } = view;
     ctx.clearRect(0, 0, width, height);
@@ -1002,10 +1040,11 @@
       return;
     }
     unlockAudio();
+    preloadRaceSounds();
     const racers = makeRacers();
     if (state.raf) cancelAnimationFrame(state.raf);
     showScreen("race");
-    resizeCanvas();
+    warmRaceText(resizeCanvas());
     state.racing = true;
     state.raceStarted = false;
     countdownEl.classList.remove("hidden");
@@ -1162,6 +1201,9 @@
       muteBtn.textContent = state.muted ? "무음" : "소리";
       if (state.beatAudio) state.beatAudio.muted = state.muted;
       (state.sfxPool || []).forEach((audio) => {
+        audio.muted = state.muted;
+      });
+      sfxPlayers().forEach((audio) => {
         audio.muted = state.muted;
       });
       if (!state.muted && state.beatOn && state.beatAudio) {
