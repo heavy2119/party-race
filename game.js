@@ -65,6 +65,11 @@
     sfxPool: null,
     sfxPlayers: null,
     htmlUnlocked: false,
+    audioCtx: null,
+    masterGain: null,
+    sfxBuffers: null,
+    sfxStreamAudio: null,
+    raceView: { width: 320, height: 480 },
     beatTimer: 0,
     beatStep: 0,
     nextBeat: 0,
@@ -154,13 +159,26 @@
     }
   }
 
-  function toneUrl(freq, duration, type, gain) {
-    const key = `t:${freq}:${duration}:${type}:${gain}`;
-    if (!wavCache[key]) {
+  const toneSampleCache = {};
+
+  function toneKey(freq, duration, type, gain) {
+    return `t:${freq}:${duration}:${type}:${gain}`;
+  }
+
+  function toneSamples(freq, duration, type, gain) {
+    const key = toneKey(freq, duration, type, gain);
+    if (!toneSampleCache[key]) {
       const samples = new Float32Array(Math.floor(SAMPLE_RATE * duration) + 8);
       mixTone(samples, 0, freq, duration, type, gain);
-      wavCache[key] = encodeWavUrl(samples);
+      for (let i = 0; i < samples.length; i += 1) samples[i] = clamp(samples[i], -1, 1);
+      toneSampleCache[key] = samples;
     }
+    return toneSampleCache[key];
+  }
+
+  function toneUrl(freq, duration, type, gain) {
+    const key = toneKey(freq, duration, type, gain);
+    if (!wavCache[key]) wavCache[key] = encodeWavUrl(toneSamples(freq, duration, type, gain));
     return wavCache[key];
   }
 
@@ -268,18 +286,92 @@
     return state.sfxPlayers[url];
   }
 
+  const RACE_TONES = [
+    [220, 0.1, "square", 0.1],
+    [740, 0.1, "square", 0.1],
+    [420, 0.12, "triangle", 0.09],
+    [660, 0.12, "triangle", 0.09],
+    [520, 0.18, "square", 0.04],
+    [780, 0.22, "square", 0.04],
+    [740, 0.12, "triangle", 0.14],
+  ];
+
+  function isAppleTouch() {
+    return /iP(hone|ad|od)/.test(navigator.userAgent)
+      || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  }
+
+  function ensureWebAudio() {
+    if (state.audioCtx) return state.audioCtx;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    const ctx = new AudioCtx();
+    const master = ctx.createGain();
+    master.gain.value = state.muted ? 0 : 1;
+    state.audioCtx = ctx;
+    state.masterGain = master;
+    state.sfxBuffers = {};
+
+    if (isAppleTouch() && typeof ctx.createMediaStreamDestination === "function") {
+      try {
+        const dest = ctx.createMediaStreamDestination();
+        master.connect(dest);
+        const streamAudio = makePlayer(false);
+        streamAudio.srcObject = dest.stream;
+        state.sfxStreamAudio = streamAudio;
+      } catch (err) {
+        master.connect(ctx.destination);
+      }
+    } else {
+      master.connect(ctx.destination);
+    }
+    return ctx;
+  }
+
+  function resumeWebAudio() {
+    const ctx = ensureWebAudio();
+    if (!ctx) return Promise.resolve();
+    const resumePromise = ctx.state === "suspended" ? ctx.resume() : Promise.resolve();
+    return Promise.resolve(resumePromise).then(() => {
+      if (!state.sfxStreamAudio) return;
+      state.sfxStreamAudio.muted = state.muted;
+      const playPromise = state.sfxStreamAudio.play();
+      if (playPromise && typeof playPromise.catch === "function") return playPromise.catch(() => {});
+      return undefined;
+    }).catch(() => {});
+  }
+
+  function toneBuffer(freq, duration, type, gain) {
+    const ctx = ensureWebAudio();
+    if (!ctx) return null;
+    const key = toneKey(freq, duration, type, gain);
+    if (!state.sfxBuffers[key]) {
+      const samples = toneSamples(freq, duration, type, gain);
+      const buffer = ctx.createBuffer(1, samples.length, SAMPLE_RATE);
+      buffer.getChannelData(0).set(samples);
+      state.sfxBuffers[key] = buffer;
+    }
+    return state.sfxBuffers[key];
+  }
+
+  function playWebTone(freq, duration, type, gain) {
+    const ctx = state.audioCtx;
+    if (!ctx || !state.masterGain || ctx.state !== "running") return false;
+    const buffer = toneBuffer(freq, duration, type, gain);
+    if (!buffer) return false;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(state.masterGain);
+    src.start();
+    return true;
+  }
+
   function preloadRaceSounds() {
     getBeatAudio();
-    [
-      [220, 0.1, "square", 0.1],
-      [740, 0.1, "square", 0.1],
-      [420, 0.12, "triangle", 0.09],
-      [660, 0.12, "triangle", 0.09],
-      [520, 0.18, "square", 0.04],
-      [780, 0.22, "square", 0.04],
-      [740, 0.12, "triangle", 0.14],
-    ].forEach(([freq, duration, type, gain]) => {
-      getSfxPlayer(toneUrl(freq, duration, type, gain));
+    ensureWebAudio();
+    RACE_TONES.forEach(([freq, duration, type, gain]) => {
+      toneBuffer(freq, duration, type, gain);
+      toneUrl(freq, duration, type, gain);
     });
   }
 
@@ -290,12 +382,6 @@
   function playHtml(url) {
     if (state.muted) return;
     const audio = getSfxPlayer(url);
-    try {
-      if (!audio.paused) audio.pause();
-      if (audio.currentTime > 0.001) audio.currentTime = 0;
-    } catch (err) {
-      /* Safari may reject currentTime before metadata */
-    }
     audio.muted = false;
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === "function") playPromise.catch(() => {});
@@ -307,7 +393,7 @@
     if (playPromise && typeof playPromise.then === "function") {
       return playPromise
         .then(() => {
-          if (!(state.beatOn && audio === state.beatAudio)) audio.pause();
+          if (!(state.beatOn && audio === state.beatAudio) && audio !== state.sfxStreamAudio) audio.pause();
           audio.muted = state.muted;
         })
         .catch(() => {});
@@ -326,17 +412,28 @@
       state.sfxPool.push(sfx);
     }
     preloadRaceSounds();
+    const webReady = resumeWebAudio();
     if (state.htmlUnlocked) {
       if (state.beatOn && beat.paused) {
         beat.muted = state.muted;
         const playPromise = beat.play();
         if (playPromise && typeof playPromise.catch === "function") playPromise.catch(() => {});
       }
-      return Promise.resolve();
+      if (state.sfxStreamAudio && state.sfxStreamAudio.paused) {
+        const playPromise = state.sfxStreamAudio.play();
+        if (playPromise && typeof playPromise.catch === "function") playPromise.catch(() => {});
+      }
+      return webReady;
     }
-    const players = [beat, ...state.sfxPool, ...sfxPlayers()];
-    return Promise.all(players.map((audio) => unlockPlayer(audio))).then(() => {
+    const players = [beat, ...state.sfxPool];
+    if (state.sfxStreamAudio) players.push(state.sfxStreamAudio);
+    return Promise.all([webReady, ...players.map((audio) => unlockPlayer(audio))]).then(() => {
       state.htmlUnlocked = true;
+      if (state.sfxStreamAudio) {
+        state.sfxStreamAudio.muted = state.muted;
+        const playPromise = state.sfxStreamAudio.play();
+        if (playPromise && typeof playPromise.catch === "function") playPromise.catch(() => {});
+      }
     });
   }
 
@@ -346,8 +443,10 @@
 
   function tone(freq, duration, type = "sine", gain = 0.08) {
     if (state.muted) return;
-    const url = toneUrl(freq, duration, type, gain);
-    window.setTimeout(() => playHtml(url), 0);
+    if (playWebTone(freq, duration, type, gain)) return;
+    resumeWebAudio().then(() => {
+      if (!playWebTone(freq, duration, type, gain)) playHtml(toneUrl(freq, duration, type, gain));
+    });
   }
 
   function startBeat() {
@@ -833,9 +932,12 @@
     drawCharacter(c, character, 58, 0.4);
   }
 
+  const captionWidths = {};
+
   function drawCaption(text, x, y, viewWidth) {
     ctx.font = "800 12px sans-serif";
-    const width = ctx.measureText(text).width;
+    if (!captionWidths[text]) captionWidths[text] = ctx.measureText(text).width;
+    const width = captionWidths[text];
     let left = x - width / 2;
     left = Math.max(6, Math.min(left, viewWidth - width - 6));
     ctx.textAlign = "left";
@@ -904,15 +1006,21 @@
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    return { width, height };
+    state.raceView = { width, height };
+    state.skyFill = null;
+    return state.raceView;
   }
 
   function warmRaceText(view) {
-    const width = view.width || canvas.clientWidth || 320;
+    const width = view.width || state.raceView.width || 320;
     ctx.save();
     ctx.globalAlpha = 0.02;
     EVENTS.forEach((event, index) => {
       drawCaption(event.text, width / 2, 18 + index * 16, width);
+      ctx.save();
+      ctx.translate(36, 28 + index * 10);
+      drawEventFx(ctx, { eventId: event.id, effectLeft: 1, seed: 1 }, 28, 0.4);
+      ctx.restore();
     });
     ctx.font = "800 16px sans-serif";
     ctx.fillText("ZzFINISH", 8, 16);
@@ -922,10 +1030,13 @@
   function drawTrack(view, racers, time) {
     const { width, height } = view;
     ctx.clearRect(0, 0, width, height);
-    const sky = ctx.createLinearGradient(0, 0, 0, height);
-    sky.addColorStop(0, "#1a2748");
-    sky.addColorStop(1, "#0d1528");
-    ctx.fillStyle = sky;
+    if (!state.skyFill) {
+      const sky = ctx.createLinearGradient(0, 0, 0, height);
+      sky.addColorStop(0, "#1a2748");
+      sky.addColorStop(1, "#0d1528");
+      state.skyFill = sky;
+    }
+    ctx.fillStyle = state.skyFill;
     ctx.fillRect(0, 0, width, height);
 
     const padX = Math.max(10, width * 0.03);
@@ -1052,11 +1163,7 @@
     const idleStart = performance.now();
     const drawIdle = (now) => {
       if (!state.racing || state.raceStarted) return;
-      drawTrack(
-        { width: canvas.clientWidth, height: canvas.clientHeight },
-        racers,
-        (now - idleStart) / 1000
-      );
+      drawTrack(state.raceView, racers, (now - idleStart) / 1000);
       state.raf = requestAnimationFrame(drawIdle);
     };
     state.raf = requestAnimationFrame(drawIdle);
@@ -1127,11 +1234,7 @@
         }
       });
 
-      drawTrack(
-        { width: canvas.clientWidth, height: canvas.clientHeight },
-        racers,
-        raceTime
-      );
+      drawTrack(state.raceView, racers, raceTime);
 
       if (finishedCount === racers.length) {
         state.racing = false;
@@ -1200,6 +1303,8 @@
       state.muted = !state.muted;
       muteBtn.textContent = state.muted ? "무음" : "소리";
       if (state.beatAudio) state.beatAudio.muted = state.muted;
+      if (state.sfxStreamAudio) state.sfxStreamAudio.muted = state.muted;
+      if (state.masterGain) state.masterGain.gain.value = state.muted ? 0 : 1;
       (state.sfxPool || []).forEach((audio) => {
         audio.muted = state.muted;
       });
