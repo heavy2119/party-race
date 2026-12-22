@@ -1383,31 +1383,98 @@
       btn.addEventListener("click", () => setSpeed(Number(btn.dataset.speed)));
     });
 
-    const measureViewportHeight = () => {
+    const probeCssSize = (value) => {
+      const probe = document.createElement("div");
+      probe.style.cssText = `position:fixed;left:0;top:0;width:0;height:${value};visibility:hidden;pointer-events:none;`;
+      document.documentElement.appendChild(probe);
+      const size = probe.offsetHeight;
+      probe.remove();
+      return size;
+    };
+    const orientationAngle = () => {
+      if (screen.orientation && typeof screen.orientation.angle === "number") return screen.orientation.angle;
+      return Number(window.orientation) || 0;
+    };
+    const isLandscapeView = () => {
+      const angle = Math.abs(orientationAngle());
+      if (angle === 90 || angle === 270) return true;
+      if (window.innerWidth > window.innerHeight) return true;
+      return !!(window.matchMedia && window.matchMedia("(orientation: landscape)").matches);
+    };
+    const screenSides = () => {
+      const a = Number(screen.width) || 0;
+      const b = Number(screen.height) || 0;
+      return { shortSide: Math.min(a, b) || 0, longSide: Math.max(a, b) || 0 };
+    };
+    const measureViewport = () => {
+      const vv = window.visualViewport;
+      const innerW = Math.round(window.innerWidth || 0);
+      const innerH = Math.round(window.innerHeight || 0);
+      const vvW = Math.round((vv && vv.width) || innerW);
+      const vvH = Math.round((vv && vv.height) || innerH);
+      const landscape = isLandscapeView();
+      const sides = screenSides();
+      let width = Math.max(innerW, vvW);
+      let height = Math.max(innerH, vvH);
+
       if (isStandaloneApp()) {
-        const probe = document.createElement("div");
-        probe.style.cssText = "position:fixed;left:0;top:0;width:0;height:100vh;height:100lvh;visibility:hidden;pointer-events:none;";
-        document.documentElement.appendChild(probe);
-        const probed = probe.offsetHeight;
-        probe.remove();
-        return Math.max(probed, window.innerHeight || 0, Math.round((window.visualViewport && window.visualViewport.height) || 0));
+        if (landscape) {
+          if (innerW > innerH || vvW > vvH) {
+            width = Math.max(innerW, vvW);
+            height = Math.min(innerH || vvH, vvH || innerH);
+          } else {
+            width = sides.longSide || Math.max(innerW, innerH, vvW, vvH);
+            height = sides.shortSide || Math.min(innerW || vvW, innerH || vvH);
+          }
+        } else {
+          const probed = Math.max(probeCssSize("100vh"), probeCssSize("100lvh"));
+          height = Math.max(probed, innerH, vvH);
+          width = Math.max(innerW, vvW);
+        }
+      } else {
+        width = vvW || innerW;
+        height = vvH || innerH;
       }
-      return Math.round((window.visualViewport && window.visualViewport.height) || window.innerHeight);
+
+      return {
+        width: Math.max(1, width),
+        height: Math.max(1, height),
+        landscape,
+      };
     };
     const syncAppHeight = () => {
+      const view = measureViewport();
+      const compact = view.height <= 430 || (view.landscape && Math.min(view.width, view.height) <= 500);
       document.documentElement.classList.toggle("is-standalone", isStandaloneApp());
-      document.documentElement.style.setProperty("--app-height", `${measureViewportHeight()}px`);
+      document.documentElement.classList.toggle("is-landscape", view.landscape);
+      document.documentElement.classList.toggle("is-compact", compact);
+      document.documentElement.style.setProperty("--app-width", `${view.width}px`);
+      document.documentElement.style.setProperty("--app-height", `${view.height}px`);
     };
     const onResize = () => {
       syncAppHeight();
       if (screens.race.classList.contains("is-active")) resizeCanvas();
     };
+    const onOrientation = () => {
+      onResize();
+      window.setTimeout(onResize, 80);
+      window.setTimeout(onResize, 250);
+      window.setTimeout(onResize, 500);
+    };
     syncAppHeight();
     window.addEventListener("resize", onResize);
-    window.addEventListener("orientationchange", onResize);
+    window.addEventListener("orientationchange", onOrientation);
+    if (screen.orientation && screen.orientation.addEventListener) {
+      screen.orientation.addEventListener("change", onOrientation);
+    }
     if (window.visualViewport) {
       window.visualViewport.addEventListener("resize", onResize);
       window.visualViewport.addEventListener("scroll", onResize);
+    }
+    if (window.matchMedia) {
+      const landscapeQuery = window.matchMedia("(orientation: landscape)");
+      if (landscapeQuery.addEventListener) landscapeQuery.addEventListener("change", onOrientation);
+      else if (landscapeQuery.addListener) landscapeQuery.addListener(onOrientation);
     }
   }
 
