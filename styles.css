@@ -58,10 +58,19 @@ input {
 }
 
 html.is-standalone,
-html.is-standalone body,
-html.is-standalone #app {
+html.is-standalone body {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   height: 100vh;
   height: 100lvh;
+}
+
+html.is-standalone #app {
+  position: fixed;
+  inset: 0;
+  height: auto;
 }
 
 .topbar {

@@ -1,6 +1,7 @@
 {
   "name": "D조 전용 복불복",
   "short_name": "D조 복불복",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

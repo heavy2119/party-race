@@ -275,15 +275,23 @@
     return state.beatAudio;
   }
 
-  function getSfxPlayer(url) {
+  function makeLoadedPlayer(url) {
+    const audio = makePlayer(false);
+    audio.src = url;
+    audio.load();
+    return audio;
+  }
+
+  function getSfxPlayers(url) {
     if (!state.sfxPlayers) state.sfxPlayers = {};
     if (!state.sfxPlayers[url]) {
-      const audio = makePlayer(false);
-      audio.src = url;
-      audio.load();
-      state.sfxPlayers[url] = audio;
+      state.sfxPlayers[url] = [makeLoadedPlayer(url), makeLoadedPlayer(url)];
     }
     return state.sfxPlayers[url];
+  }
+
+  function getSfxPlayer(url) {
+    return getSfxPlayers(url)[0];
   }
 
   const RACE_TONES = [
@@ -301,7 +309,13 @@
       || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   }
 
+  function isStandaloneApp() {
+    return window.navigator.standalone === true
+      || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+  }
+
   function ensureWebAudio() {
+    if (isStandaloneApp()) return null;
     if (state.audioCtx) return state.audioCtx;
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return null;
@@ -331,7 +345,12 @@
   function resumeWebAudio() {
     const ctx = ensureWebAudio();
     if (!ctx) return Promise.resolve();
-    const resumePromise = ctx.state !== "running" ? ctx.resume() : Promise.resolve();
+    const resumePromise = ctx.state !== "running"
+      ? Promise.race([
+        ctx.resume(),
+        new Promise((resolve) => window.setTimeout(resolve, 350)),
+      ])
+      : Promise.resolve();
     return Promise.resolve(resumePromise).then(() => {
       if (!state.sfxStreamAudio) return;
       state.sfxStreamAudio.muted = state.muted;
@@ -376,20 +395,29 @@
 
   function preloadRaceSounds() {
     getBeatAudio();
-    ensureWebAudio();
+    if (!isStandaloneApp()) ensureWebAudio();
     RACE_TONES.forEach(([freq, duration, type, gain]) => {
-      toneBuffer(freq, duration, type, gain);
-      toneUrl(freq, duration, type, gain);
+      const url = toneUrl(freq, duration, type, gain);
+      if (isStandaloneApp()) getSfxPlayers(url);
+      else toneBuffer(freq, duration, type, gain);
     });
   }
 
   function sfxPlayers() {
-    return Object.values(state.sfxPlayers || {});
+    return Object.values(state.sfxPlayers || {}).flat();
   }
 
   function playHtml(url) {
     if (state.muted) return;
-    const audio = getSfxPlayer(url);
+    const players = getSfxPlayers(url);
+    const audio = players.find((player) => player.paused || player.ended) || players[0];
+    if (!audio.paused && !audio.ended) {
+      try {
+        audio.pause();
+      } catch (err) {
+        /* ignore */
+      }
+    }
     audio.muted = false;
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === "function") playPromise.catch(() => {});
@@ -420,7 +448,7 @@
       state.sfxPool.push(sfx);
     }
     preloadRaceSounds();
-    const webReady = resumeWebAudio();
+    const webReady = isStandaloneApp() ? Promise.resolve() : resumeWebAudio();
     if (state.htmlUnlocked) {
       if (state.beatOn && beat.paused) {
         beat.muted = state.muted;
@@ -437,6 +465,9 @@
     if (state.sfxStreamAudio) players.push(state.sfxStreamAudio);
     return Promise.all([webReady, ...players.map((audio) => unlockPlayer(audio))]).then(() => {
       state.htmlUnlocked = true;
+      sfxPlayers().forEach((audio) => {
+        unlockPlayer(audio);
+      });
       if (state.sfxStreamAudio) {
         state.sfxStreamAudio.muted = state.muted;
         const playPromise = state.sfxStreamAudio.play();
@@ -451,6 +482,10 @@
 
   function tone(freq, duration, type = "sine", gain = 0.08) {
     if (state.muted) return;
+    if (isStandaloneApp()) {
+      playHtml(toneUrl(freq, duration, type, gain));
+      return;
+    }
     if (playWebTone(freq, duration, type, gain)) return;
     resumeWebAudio().then(() => {
       if (!playWebTone(freq, duration, type, gain)) playHtml(toneUrl(freq, duration, type, gain));
@@ -1308,11 +1343,10 @@
     };
     window.addEventListener("pointerdown", unlockOnGesture, { passive: true });
     window.addEventListener("touchstart", unlockOnGesture, { passive: true });
+    window.addEventListener("touchend", unlockOnGesture, { passive: true });
+    window.addEventListener("click", unlockOnGesture);
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden && state.racing) unlockAudio();
-    });
-    window.addEventListener("pageshow", () => {
-      unlockAudio();
     });
 
     document.getElementById("startBtn").addEventListener("click", () => {
@@ -1349,10 +1383,8 @@
       btn.addEventListener("click", () => setSpeed(Number(btn.dataset.speed)));
     });
 
-    const isStandalone = () => window.navigator.standalone === true
-      || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
     const measureViewportHeight = () => {
-      if (isStandalone()) {
+      if (isStandaloneApp()) {
         const probe = document.createElement("div");
         probe.style.cssText = "position:fixed;left:0;top:0;width:0;height:100vh;height:100lvh;visibility:hidden;pointer-events:none;";
         document.documentElement.appendChild(probe);
@@ -1363,7 +1395,7 @@
       return Math.round((window.visualViewport && window.visualViewport.height) || window.innerHeight);
     };
     const syncAppHeight = () => {
-      document.documentElement.classList.toggle("is-standalone", isStandalone());
+      document.documentElement.classList.toggle("is-standalone", isStandaloneApp());
       document.documentElement.style.setProperty("--app-height", `${measureViewportHeight()}px`);
     };
     const onResize = () => {
