@@ -48,6 +48,8 @@
   const canvas = document.getElementById("raceCanvas");
   const ctx = canvas.getContext("2d");
   const countdownEl = document.getElementById("countdown");
+  const pauseOverlay = document.getElementById("pauseOverlay");
+  const pauseBtn = document.getElementById("pauseBtn");
   const muteBtn = document.getElementById("muteBtn");
   const rankListEl = document.getElementById("rankList");
   const winnerTitle = document.getElementById("winnerTitle");
@@ -58,6 +60,8 @@
     ranking: [],
     racing: false,
     raceStarted: false,
+    paused: false,
+    raceToken: 0,
     muted: false,
     speed: 1,
     raf: 0,
@@ -450,7 +454,7 @@
     preloadRaceSounds();
     const webReady = isStandaloneApp() ? Promise.resolve() : resumeWebAudio();
     if (state.htmlUnlocked) {
-      if (state.beatOn && beat.paused) {
+      if (state.beatOn && !state.paused && beat.paused) {
         beat.muted = state.muted;
         const playPromise = beat.play();
         if (playPromise && typeof playPromise.catch === "function") playPromise.catch(() => {});
@@ -506,6 +510,18 @@
       /* iOS may reject currentTime before metadata */
     }
     const playPromise = beat.play();
+    if (playPromise && typeof playPromise.catch === "function") playPromise.catch(() => {});
+  }
+
+  function pauseBeat() {
+    if (state.beatAudio) state.beatAudio.pause();
+  }
+
+  function resumeBeat() {
+    if (!state.beatOn || !state.beatAudio || state.paused) return;
+    state.beatAudio.muted = state.muted;
+    state.beatAudio.playbackRate = beatRate();
+    const playPromise = state.beatAudio.play();
     if (playPromise && typeof playPromise.catch === "function") playPromise.catch(() => {});
   }
 
@@ -1201,6 +1217,37 @@
     tone(event.speed < 1 ? 220 : 740, 0.1, "square", 0.1);
   }
 
+  function syncPauseUi() {
+    pauseBtn.textContent = state.paused ? "계속" : "멈춤";
+    pauseOverlay.classList.toggle("hidden", !state.paused);
+  }
+
+  function setPaused(paused) {
+    if (!state.racing) return;
+    state.paused = paused;
+    if (paused) pauseBeat();
+    else resumeBeat();
+    syncPauseUi();
+  }
+
+  function abortRace() {
+    state.raceToken += 1;
+    state.racing = false;
+    state.raceStarted = false;
+    state.paused = false;
+    if (state.raf) cancelAnimationFrame(state.raf);
+    state.raf = 0;
+    stopBeat();
+    countdownEl.classList.add("hidden");
+    syncPauseUi();
+  }
+
+  function goBackToSetup() {
+    abortRace();
+    showScreen("setup");
+    renderSetup();
+  }
+
   function startRace() {
     if (state.picked.length < MIN_RACERS) {
       showMsg("캐릭터를 2명 이상 골라 주세요.");
@@ -1209,17 +1256,21 @@
     unlockAudio();
     preloadRaceSounds();
     const racers = makeRacers();
+    const token = state.raceToken + 1;
+    state.raceToken = token;
     if (state.raf) cancelAnimationFrame(state.raf);
     showScreen("race");
     warmRaceText(resizeCanvas());
     state.racing = true;
     state.raceStarted = false;
+    state.paused = false;
     countdownEl.classList.remove("hidden");
+    syncPauseUi();
 
     const idleStart = performance.now();
     const drawIdle = (now) => {
-      if (!state.racing || state.raceStarted) return;
-      drawTrack(state.raceView, racers, (now - idleStart) / 1000);
+      if (token !== state.raceToken || !state.racing || state.raceStarted) return;
+      if (!state.paused) drawTrack(state.raceView, racers, (now - idleStart) / 1000);
       state.raf = requestAnimationFrame(drawIdle);
     };
     state.raf = requestAnimationFrame(drawIdle);
@@ -1227,23 +1278,44 @@
     const countdown = ["3", "2", "1", "출발"];
     let step = 0;
     const tick = () => {
+      if (token !== state.raceToken || !state.racing) return;
+      if (state.paused) {
+        window.setTimeout(tick, 120);
+        return;
+      }
       countdownEl.textContent = countdown[step];
       tone(step === 3 ? 660 : 420, 0.12, "triangle", 0.09);
       step += 1;
       if (step < countdown.length) window.setTimeout(tick, 700);
       else {
         window.setTimeout(() => {
+          if (token !== state.raceToken || !state.racing) return;
+          if (state.paused) {
+            const waitResume = () => {
+              if (token !== state.raceToken || !state.racing) return;
+              if (state.paused) {
+                window.setTimeout(waitResume, 120);
+                return;
+              }
+              countdownEl.classList.add("hidden");
+              state.raceStarted = true;
+              if (state.raf) cancelAnimationFrame(state.raf);
+              runRace(racers, token);
+            };
+            waitResume();
+            return;
+          }
           countdownEl.classList.add("hidden");
           state.raceStarted = true;
           if (state.raf) cancelAnimationFrame(state.raf);
-          runRace(racers);
+          runRace(racers, token);
         }, 450);
       }
     };
     tick();
   }
 
-  function runRace(racers) {
+  function runRace(racers, token) {
     startBeat();
     state.eventQueue = [];
     let last = performance.now();
@@ -1252,7 +1324,13 @@
     const baseSpeed = 0.088;
 
     const frame = (now) => {
-      if (!state.racing) return;
+      if (token !== state.raceToken || !state.racing) return;
+      if (state.paused) {
+        last = now;
+        drawTrack(state.raceView, racers, raceTime);
+        state.raf = requestAnimationFrame(frame);
+        return;
+      }
       const rawDt = Math.min(0.05, (now - last) / 1000);
       last = now;
       const dt = rawDt * state.speed;
@@ -1299,11 +1377,19 @@
 
       if (finishedCount === racers.length) {
         state.racing = false;
+        state.paused = false;
         stopBeat();
+        syncPauseUi();
         state.ranking = [...racers].sort((a, b) => a.finishTime - b.finishTime);
         tone(520, 0.18, "square", 0.04);
-        window.setTimeout(() => tone(780, 0.22, "square", 0.04), 120);
-        window.setTimeout(showResult, 650);
+        window.setTimeout(() => {
+          if (token !== state.raceToken) return;
+          tone(780, 0.22, "square", 0.04);
+        }, 120);
+        window.setTimeout(() => {
+          if (token !== state.raceToken) return;
+          showResult();
+        }, 650);
         return;
       }
       state.raf = requestAnimationFrame(frame);
@@ -1335,6 +1421,7 @@
       btn.classList.toggle("is-active", Number(btn.dataset.speed) === state.speed);
     });
     if (state.beatAudio) state.beatAudio.playbackRate = beatRate();
+    if (state.paused) pauseBeat();
   }
 
   function bind() {
@@ -1374,11 +1461,15 @@
       sfxPlayers().forEach((audio) => {
         audio.muted = state.muted;
       });
-      if (!state.muted && state.beatOn && state.beatAudio) {
+      if (!state.muted && state.beatOn && !state.paused && state.beatAudio) {
         const playPromise = state.beatAudio.play();
         if (playPromise && typeof playPromise.catch === "function") playPromise.catch(() => {});
       }
     });
+    document.getElementById("raceBackBtn").addEventListener("click", goBackToSetup);
+    document.getElementById("pauseBackBtn").addEventListener("click", goBackToSetup);
+    pauseBtn.addEventListener("click", () => setPaused(!state.paused));
+    document.getElementById("resumeBtn").addEventListener("click", () => setPaused(false));
     speedButtons.forEach((btn) => {
       btn.addEventListener("click", () => setSpeed(Number(btn.dataset.speed)));
     });
