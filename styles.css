@@ -1,4 +1,5 @@
 :root {
+  --app-height: 100dvh;
   --bg: #101628;
   --panel: rgba(20, 28, 50, 0.92);
   --line: rgba(255, 255, 255, 0.08);
@@ -25,7 +26,7 @@ body {
   margin: 0;
   width: 100%;
   height: 100%;
-  height: 100dvh;
+  height: var(--app-height);
   overflow: hidden;
   overscroll-behavior: none;
   -webkit-text-size-adjust: 100%;
@@ -46,7 +47,7 @@ input {
 
 #app {
   height: 100%;
-  height: 100dvh;
+  height: var(--app-height);
   display: flex;
   flex-direction: column;
   padding:
@@ -463,7 +464,7 @@ h2 {
   }
 }
 
-@media (orientation: landscape) and (max-height: 500px) {
+@media (max-height: 430px) {
   #app {
     padding:
       calc(6px + var(--safe-top))
@@ -543,20 +544,31 @@ h2 {
   }
 
   .rank-list {
-    margin: 8px 0;
+    margin: 6px 0;
     overflow: hidden;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-auto-rows: minmax(0, 1fr);
+    align-content: stretch;
     gap: 6px;
   }
 
   .rank-list li {
-    padding: 6px 8px;
-    grid-template-columns: 40px 28px minmax(0, 1fr);
+    padding: 4px 6px;
+    grid-template-columns: 32px 24px minmax(0, 1fr);
+    min-height: 0;
   }
 
   .rank-list canvas {
-    width: 28px;
-    height: 28px;
+    width: 24px;
+    height: 24px;
+  }
+
+  .rank-badge {
+    font-size: 13px;
+  }
+
+  .rank-name {
+    font-size: 13px;
   }
 
   .speed-bar {

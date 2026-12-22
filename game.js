@@ -1338,12 +1338,21 @@
       btn.addEventListener("click", () => setSpeed(Number(btn.dataset.speed)));
     });
 
+    const syncAppHeight = () => {
+      const height = Math.round((window.visualViewport && window.visualViewport.height) || window.innerHeight);
+      document.documentElement.style.setProperty("--app-height", `${height}px`);
+    };
     const onResize = () => {
+      syncAppHeight();
       if (screens.race.classList.contains("is-active")) resizeCanvas();
     };
+    syncAppHeight();
     window.addEventListener("resize", onResize);
     window.addEventListener("orientationchange", onResize);
-    if (window.visualViewport) window.visualViewport.addEventListener("resize", onResize);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", onResize);
+      window.visualViewport.addEventListener("scroll", onResize);
+    }
   }
 
   bind();
