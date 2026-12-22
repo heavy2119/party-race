@@ -40,7 +40,7 @@
           <small>캐릭터 레이스</small>
         </div>
       </div>
-      <button id="muteBtn" class="icon-btn" type="button" aria-label="소리 끄기">소리</button>
+      <button id="muteBtn" class="icon-btn" type="button" aria-label="소리 끄기">소리 켬</button>
     </header>
 
     <main>
@@ -54,6 +54,8 @@
             <li>레이스 중 랜덤 이벤트 발생</li>
             <li>최대 4배속 · 오락실 비트</li>
           </ul>
+          <div id="homeParade" class="home-parade" aria-hidden="true"></div>
+          <p id="homeResume" class="home-resume hidden"></p>
           <button id="startBtn" class="btn primary xl" type="button">시작하기</button>
         </div>
       </section>
@@ -62,7 +64,11 @@
         <div class="panel setup-panel">
           <div class="setup-head">
             <h2>캐릭터 선택</h2>
-            <span id="countLabel" class="count-pill">0 / 8</span>
+            <div class="setup-tools">
+              <button id="randomPickBtn" class="tool-btn" type="button">랜덤</button>
+              <button id="clearPickBtn" class="tool-btn" type="button">비우기</button>
+              <span id="countLabel" class="count-pill">0 / 8</span>
+            </div>
           </div>
           <p class="hint">캐릭터를 눌러 최대 8명까지 고르세요. 능력치는 모두 평균입니다.</p>
           <div id="charGrid" class="char-grid"></div>
@@ -100,11 +106,13 @@
 
       <section id="screen-result" class="screen">
         <div class="panel result-panel">
+          <canvas id="confettiCanvas" class="confetti-canvas" aria-hidden="true"></canvas>
           <p class="eyebrow">레이스 결과</p>
           <h2 id="winnerTitle">결과</h2>
+          <p id="winnerMeta" class="winner-meta"></p>
           <ol id="rankList" class="rank-list"></ol>
           <div class="setup-actions">
-            <button id="setupAgainBtn" class="btn ghost" type="button">캐릭터 다시 고르기</button>
+            <button id="setupAgainBtn" class="btn ghost" type="button">다시 고르기</button>
             <button id="rerunBtn" class="btn primary" type="button">다시 달리기</button>
           </div>
         </div>

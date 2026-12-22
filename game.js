@@ -53,7 +53,13 @@
   const muteBtn = document.getElementById("muteBtn");
   const rankListEl = document.getElementById("rankList");
   const winnerTitle = document.getElementById("winnerTitle");
+  const winnerMeta = document.getElementById("winnerMeta");
   const speedButtons = [...document.querySelectorAll(".speed-btn")];
+  const STORE_PICKS = "djo-picks";
+  const STORE_MUTED = "djo-muted";
+  const STORE_SPEED = "djo-speed";
+  const homeResume = document.getElementById("homeResume");
+  const confettiCanvas = document.getElementById("confettiCanvas");
 
   const state = {
     picked: [],
@@ -85,6 +91,13 @@
     Object.entries(screens).forEach(([key, el]) => {
       el.classList.toggle("is-active", key === name);
     });
+    if (name === "home") {
+      syncHomeResume();
+      startParade();
+    } else {
+      stopParade();
+    }
+    if (name !== "result") stopConfetti();
   }
 
   function clamp(value, min, max) {
@@ -980,15 +993,19 @@
     return { rot: 0, y: -Math.abs(Math.sin(time * 12)) * 4, bob: false };
   }
 
-  function paintPreview(canvasEl, character) {
+  function paintPreview(canvasEl, character, time = 0.4) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvasEl.width = 64 * dpr;
-    canvasEl.height = 64 * dpr;
+    const pixel = Math.round(64 * dpr);
+    if (canvasEl.width !== pixel || canvasEl.height !== pixel) {
+      canvasEl.width = pixel;
+      canvasEl.height = pixel;
+    }
     const c = canvasEl.getContext("2d");
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.clearRect(0, 0, 64, 64);
-    c.translate(32, 34);
-    drawCharacter(c, character, 58, 0.4);
+    const bob = Math.sin(time * 3.2) * 1.6;
+    c.translate(32, 34 + bob);
+    drawCharacter(c, character, 58, time);
   }
 
   const captionWidths = {};
@@ -1013,15 +1030,112 @@
     setupMsg.classList.toggle("hidden", !text);
   }
 
+  function playerFromCharacter(character) {
+    return {
+      id: character.id,
+      charName: character.name,
+      name: character.name,
+      color: character.color,
+      accent: character.accent,
+      speed: AVG,
+      luck: AVG,
+      stamina: AVG,
+    };
+  }
+
+  function syncMuteBtn() {
+    muteBtn.textContent = state.muted ? "무음" : "소리 켬";
+    muteBtn.setAttribute("aria-label", state.muted ? "소리 켜기" : "소리 끄기");
+  }
+
+  function savePrefs() {
+    try {
+      localStorage.setItem(STORE_PICKS, JSON.stringify(state.picked.map((item) => item.id)));
+      localStorage.setItem(STORE_MUTED, state.muted ? "1" : "0");
+      localStorage.setItem(STORE_SPEED, String(state.speed));
+    } catch (err) {
+      /* private mode */
+    }
+  }
+
+  function loadPrefs() {
+    try {
+      state.muted = localStorage.getItem(STORE_MUTED) === "1";
+      const savedSpeed = Number(localStorage.getItem(STORE_SPEED));
+      if (savedSpeed >= 1 && savedSpeed <= 4) state.speed = savedSpeed;
+      const ids = JSON.parse(localStorage.getItem(STORE_PICKS) || "[]");
+      if (Array.isArray(ids)) {
+        state.picked = ids
+          .map((id) => CHARACTERS.find((character) => character.id === id))
+          .filter(Boolean)
+          .slice(0, MAX_RACERS)
+          .map(playerFromCharacter);
+      }
+    } catch (err) {
+      state.picked = [];
+    }
+    syncMuteBtn();
+  }
+
+  function syncHomeResume() {
+    if (!homeResume) return;
+    const count = state.picked.length;
+    homeResume.textContent = count >= MIN_RACERS ? `지난 선택 ${count}명이 저장되어 있습니다` : "";
+    homeResume.classList.toggle("hidden", count < MIN_RACERS);
+  }
+
+  let paradeRaf = 0;
+  let paradeCanvases = [];
+
+  function stopParade() {
+    if (paradeRaf) cancelAnimationFrame(paradeRaf);
+    paradeRaf = 0;
+  }
+
+  function paintParade(time) {
+    paradeCanvases.forEach((item, index) => {
+      paintPreview(item.canvas, item.character, time + index * 0.35);
+    });
+  }
+
+  function startParade() {
+    stopParade();
+    if (!paradeCanvases.length || document.hidden) return;
+    const tick = (now) => {
+      if (!screens.home.classList.contains("is-active") || document.hidden) {
+        paradeRaf = 0;
+        return;
+      }
+      paintParade(now / 1000);
+      paradeRaf = requestAnimationFrame(tick);
+    };
+    paradeRaf = requestAnimationFrame(tick);
+  }
+
+  function renderHomeParade() {
+    const parade = document.getElementById("homeParade");
+    if (!parade) return;
+    parade.innerHTML = "";
+    paradeCanvases = CHARACTERS.map((character) => {
+      const canvasEl = document.createElement("canvas");
+      parade.appendChild(canvasEl);
+      paintPreview(canvasEl, character);
+      return { canvas: canvasEl, character };
+    });
+    syncHomeResume();
+  }
+
   function renderSetup() {
+    const full = state.picked.length >= MAX_RACERS;
     countLabel.textContent = `${state.picked.length} / ${MAX_RACERS}`;
     raceBtn.disabled = state.picked.length < MIN_RACERS;
+    raceBtn.textContent = state.picked.length < MIN_RACERS ? "2명 이상 선택" : "레이스 시작";
     charGrid.innerHTML = "";
     CHARACTERS.forEach((character) => {
       const pickedIndex = state.picked.findIndex((item) => item.id === character.id);
       const card = document.createElement("button");
       card.type = "button";
-      card.className = `char-card${pickedIndex >= 0 ? " is-picked" : ""}`;
+      card.className = `char-card${pickedIndex >= 0 ? " is-picked" : ""}${full && pickedIndex < 0 ? " is-locked" : ""}`;
       card.innerHTML = `
         <canvas></canvas>
         <strong>${character.name}</strong>
@@ -1031,6 +1145,7 @@
       card.addEventListener("click", () => togglePick(character));
       charGrid.appendChild(card);
     });
+    syncHomeResume();
   }
 
   function togglePick(character) {
@@ -1042,18 +1157,26 @@
       showMsg("최대 8명까지 고를 수 있습니다.");
       return;
     } else {
-      state.picked.push({
-        id: character.id,
-        charName: character.name,
-        name: character.name,
-        color: character.color,
-        accent: character.accent,
-        speed: AVG,
-        luck: AVG,
-        stamina: AVG,
-      });
+      state.picked.push(playerFromCharacter(character));
       showMsg("");
     }
+    savePrefs();
+    tone(index >= 0 ? 420 : 640, 0.06, "triangle", 0.05);
+    renderSetup();
+  }
+
+  function randomPick() {
+    state.picked = shuffle([...CHARACTERS]).slice(0, MAX_RACERS).map(playerFromCharacter);
+    showMsg("");
+    savePrefs();
+    tone(700, 0.08, "triangle", 0.06);
+    renderSetup();
+  }
+
+  function clearPick() {
+    state.picked = [];
+    showMsg("");
+    savePrefs();
     renderSetup();
   }
 
@@ -1099,12 +1222,26 @@
     ctx.fillRect(0, 0, width, height);
 
     const padX = Math.max(10, width * 0.03);
-    const padY = Math.max(28, height * 0.08);
+    const padY = Math.max(48, height * 0.1);
     const laneCount = racers.length;
     const laneH = (height - padY * 2) / laneCount;
     const startX = padX + Math.min(86, width * 0.18);
     const finishX = width - padX - 40;
     const trackW = Math.max(40, finishX - startX);
+    const ranked = [...racers].sort((a, b) => {
+      if (a.finished && b.finished) return a.place - b.place;
+      if (a.finished) return -1;
+      if (b.finished) return 1;
+      return b.progress - a.progress;
+    });
+    const livePlace = {};
+    ranked.forEach((racer, index) => {
+      livePlace[racer.id] = racer.place || index + 1;
+    });
+    const leaderId = ranked[0] && ranked[0].id;
+
+    ctx.fillStyle = "rgba(255,255,255,0.28)";
+    ctx.fillRect(startX - 2, padY, 3, height - padY * 2);
 
     for (let i = 0; i < 12; i += 1) {
       ctx.fillStyle = i % 2 === 0 ? "#f6f1e8" : "#1b1b1b";
@@ -1117,14 +1254,17 @@
 
     racers.forEach((racer, index) => {
       const y = padY + laneH * index;
-      ctx.fillStyle = index % 2 === 0 ? "rgba(255,255,255,0.035)" : "rgba(255,255,255,0.015)";
+      const leading = racer.id === leaderId;
+      ctx.fillStyle = leading
+        ? "rgba(255, 209, 102, 0.1)"
+        : index % 2 === 0 ? "rgba(255,255,255,0.035)" : "rgba(255,255,255,0.015)";
       ctx.fillRect(padX, y, width - padX * 2, laneH - 2);
-      ctx.fillStyle = "rgba(255,255,255,0.8)";
+      ctx.fillStyle = leading ? "#ffd166" : "rgba(255,255,255,0.8)";
       ctx.font = `700 ${Math.max(11, Math.min(15, laneH * 0.32))}px sans-serif`;
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       const label = racer.name.length > 6 ? `${racer.name.slice(0, 6)}…` : racer.name;
-      ctx.fillText(label, padX + 6, y + laneH / 2);
+      ctx.fillText(`${livePlace[racer.id]}  ${label}`, padX + 6, y + laneH / 2);
 
       const size = Math.max(16, Math.min(48, laneH * 0.72));
       const x = startX + racer.progress * trackW;
@@ -1359,7 +1499,8 @@
           }
         }
         const wobble = 0.86 + Math.sin(raceTime * 3 + racer.seed) * 0.14;
-        racer.progress += baseSpeed * racer.speedMul * wobble * dt;
+        const finishing = racers.some((item) => item.finished) ? 1.38 : 1;
+        racer.progress += baseSpeed * racer.speedMul * wobble * dt * finishing;
         if (racer.progress >= 1) {
           racer.progress = 1;
           racer.finished = true;
@@ -1389,7 +1530,7 @@
         window.setTimeout(() => {
           if (token !== state.raceToken) return;
           showResult();
-        }, 650);
+        }, 1100);
         return;
       }
       state.raf = requestAnimationFrame(frame);
@@ -1397,22 +1538,95 @@
     state.raf = requestAnimationFrame(frame);
   }
 
+  let confettiRaf = 0;
+  let confettiBits = [];
+
+  function stopConfetti() {
+    if (confettiRaf) cancelAnimationFrame(confettiRaf);
+    confettiRaf = 0;
+    confettiBits = [];
+    if (!confettiCanvas) return;
+    const c = confettiCanvas.getContext("2d");
+    c.clearRect(0, 0, confettiCanvas.width, confettiCanvas.height);
+  }
+
+  function burstConfetti() {
+    if (!confettiCanvas) return;
+    const rect = confettiCanvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const width = Math.max(1, Math.floor(rect.width));
+    const height = Math.max(1, Math.floor(rect.height));
+    confettiCanvas.width = Math.floor(width * dpr);
+    confettiCanvas.height = Math.floor(height * dpr);
+    const c = confettiCanvas.getContext("2d");
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const colors = ["#ffd166", "#ff6a45", "#5ee0b5", "#7bdff2", "#ff8fab", "#f6f1e8"];
+    confettiBits = Array.from({ length: 48 }, () => ({
+      x: Math.random() * width,
+      y: -20 + Math.random() * height * 0.28,
+      w: 5 + Math.random() * 5,
+      h: 8 + Math.random() * 6,
+      vy: 110 + Math.random() * 150,
+      vx: -50 + Math.random() * 100,
+      rot: Math.random() * Math.PI,
+      vr: -4 + Math.random() * 8,
+      color: colors[Math.floor(Math.random() * colors.length)],
+    }));
+    const started = performance.now();
+    let last = started;
+    const tick = (now) => {
+      if (!screens.result.classList.contains("is-active")) {
+        stopConfetti();
+        return;
+      }
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      c.clearRect(0, 0, width, height);
+      confettiBits.forEach((bit) => {
+        bit.x += bit.vx * dt;
+        bit.y += bit.vy * dt;
+        bit.rot += bit.vr * dt;
+        c.save();
+        c.translate(bit.x, bit.y);
+        c.rotate(bit.rot);
+        c.fillStyle = bit.color;
+        c.fillRect(-bit.w / 2, -bit.h / 2, bit.w, bit.h);
+        c.restore();
+      });
+      if (now - started < 2200) confettiRaf = requestAnimationFrame(tick);
+      else stopConfetti();
+    };
+    if (confettiRaf) cancelAnimationFrame(confettiRaf);
+    confettiRaf = requestAnimationFrame(tick);
+  }
+
+  function renderWinnerTitle() {
+    const winner = state.ranking[0];
+    if (!winner) return;
+    winnerTitle.textContent = `${winner.name} 우승 · ${winner.finishTime.toFixed(2)}초`;
+  }
+
   function showResult() {
     const winner = state.ranking[0];
-    winnerTitle.textContent = `${winner.name} 우승!`;
+    renderWinnerTitle();
+    winnerMeta.textContent = `${winner.finishTime.toFixed(2)}초 만에 결승선 통과`;
     rankListEl.innerHTML = "";
     state.ranking.forEach((player, index) => {
       const item = document.createElement("li");
       if (index === 0) item.classList.add("place-1");
+      const gap = index === 0
+        ? `${player.finishTime.toFixed(2)}초`
+        : `+${(player.finishTime - winner.finishTime).toFixed(2)}초`;
       item.innerHTML = `
         <span class="rank-badge">${index + 1}등</span>
         <canvas></canvas>
-        <span class="rank-name">${escapeHtml(player.name)}</span>
+        <span class="rank-name">${escapeHtml(player.name)}<span class="rank-gap">${gap}</span></span>
       `;
       paintPreview(item.querySelector("canvas"), player);
       rankListEl.appendChild(item);
     });
     showScreen("result");
+    burstConfetti();
   }
 
   function setSpeed(speed) {
@@ -1422,6 +1636,7 @@
     });
     if (state.beatAudio) state.beatAudio.playbackRate = beatRate();
     if (state.paused) pauseBeat();
+    savePrefs();
   }
 
   function bind() {
@@ -1433,7 +1648,13 @@
     window.addEventListener("touchend", unlockOnGesture, { passive: true });
     window.addEventListener("click", unlockOnGesture);
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && state.racing) unlockAudio();
+      if (document.hidden) {
+        stopParade();
+        if (state.racing && !state.paused) setPaused(true);
+        return;
+      }
+      if (screens.home.classList.contains("is-active")) startParade();
+      if (state.racing) unlockAudio();
     });
 
     document.getElementById("startBtn").addEventListener("click", () => {
@@ -1442,6 +1663,8 @@
       renderSetup();
     });
     document.getElementById("backHomeBtn").addEventListener("click", () => showScreen("home"));
+    document.getElementById("randomPickBtn").addEventListener("click", randomPick);
+    document.getElementById("clearPickBtn").addEventListener("click", clearPick);
     raceBtn.addEventListener("click", startRace);
     document.getElementById("setupAgainBtn").addEventListener("click", () => {
       showScreen("setup");
@@ -1451,7 +1674,8 @@
     muteBtn.addEventListener("click", () => {
       unlockAudio();
       state.muted = !state.muted;
-      muteBtn.textContent = state.muted ? "무음" : "소리";
+      syncMuteBtn();
+      savePrefs();
       if (state.beatAudio) state.beatAudio.muted = state.muted;
       if (state.sfxStreamAudio) state.sfxStreamAudio.muted = state.muted;
       if (state.masterGain) state.masterGain.gain.value = state.muted ? 0 : 1;
@@ -1558,6 +1782,7 @@
     const onResize = () => {
       syncAppHeight();
       if (screens.race.classList.contains("is-active")) resizeCanvas();
+      if (screens.result.classList.contains("is-active")) renderWinnerTitle();
     };
     const onOrientation = () => {
       onResize();
@@ -1582,5 +1807,9 @@
     }
   }
 
+  loadPrefs();
+  renderHomeParade();
   bind();
+  setSpeed(state.speed);
+  startParade();
 })();
