@@ -1466,10 +1466,23 @@
         if (playPromise && typeof playPromise.catch === "function") playPromise.catch(() => {});
       }
     });
-    document.getElementById("raceBackBtn").addEventListener("click", goBackToSetup);
-    document.getElementById("pauseBackBtn").addEventListener("click", goBackToSetup);
-    pauseBtn.addEventListener("click", () => setPaused(!state.paused));
-    document.getElementById("resumeBtn").addEventListener("click", () => setPaused(false));
+    const onTap = (el, handler) => {
+      if (!el) return;
+      let lastTap = 0;
+      const run = (event) => {
+        const now = Date.now();
+        if (now - lastTap < 350) return;
+        lastTap = now;
+        if (event) event.preventDefault();
+        handler();
+      };
+      el.addEventListener("click", run);
+      el.addEventListener("touchend", run, { passive: false });
+    };
+    onTap(document.getElementById("raceBackBtn"), goBackToSetup);
+    onTap(document.getElementById("pauseBackBtn"), goBackToSetup);
+    onTap(pauseBtn, () => setPaused(!state.paused));
+    onTap(document.getElementById("resumeBtn"), () => setPaused(false));
     speedButtons.forEach((btn) => {
       btn.addEventListener("click", () => setSpeed(Number(btn.dataset.speed)));
     });

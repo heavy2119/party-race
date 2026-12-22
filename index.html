@@ -23,11 +23,12 @@
       }
       var base = path.endsWith("/") ? path : path.replace(/[^/]+$/, "");
       document.getElementById("appBase").setAttribute("href", base);
+      window.__assetV = Date.now();
+      document.write('<link rel="stylesheet" href="styles.css?v=' + window.__assetV + '">');
     })();
   </script>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
-  <link rel="stylesheet" href="styles.css?v=17" />
 </head>
 <body>
   <div id="app">
@@ -110,6 +111,8 @@
       </section>
     </main>
   </div>
-  <script src="game.js?v=17"></script>
+  <script>
+    document.write('<script src="game.js?v=' + (window.__assetV || Date.now()) + '"><\/script>');
+  </script>
 </body>
 </html>
