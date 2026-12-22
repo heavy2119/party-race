@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#101628" />
+  <meta name="format-detection" content="telephone=no" />
+  <title>D조 전용 복불복</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <strong>D조 전용 복불복</strong>
+          <small>캐릭터 레이스</small>
+        </div>
+      </div>
+      <button id="muteBtn" class="icon-btn" type="button" aria-label="소리 끄기">소리</button>
+    </header>
+
+    <main>
+      <section id="screen-home" class="screen is-active">
+        <div class="hero">
+          <p class="eyebrow">캐릭터 15종 · 최대 8명</p>
+          <h1>누가 1등일까?</h1>
+          <p class="lead">캐릭터를 고르고 레이스를 시작하면, 달리는 동안 생기는 복불복이 순위를 바꿉니다.</p>
+          <ul class="feature-list">
+            <li>모든 캐릭터 능력치는 평균</li>
+            <li>레이스 중 랜덤 이벤트 발생</li>
+            <li>최대 4배속 · 오락실 비트</li>
+          </ul>
+          <button id="startBtn" class="btn primary xl" type="button">시작하기</button>
+        </div>
+      </section>
+
+      <section id="screen-setup" class="screen">
+        <div class="panel setup-panel">
+          <div class="setup-head">
+            <h2>캐릭터 선택</h2>
+            <span id="countLabel" class="count-pill">0 / 8</span>
+          </div>
+          <p class="hint">캐릭터를 눌러 최대 8명까지 고르세요. 능력치는 모두 평균입니다.</p>
+          <div id="charGrid" class="char-grid"></div>
+          <p id="setupMsg" class="setup-msg hidden"></p>
+          <div class="setup-actions">
+            <button id="backHomeBtn" class="btn ghost" type="button">처음으로</button>
+            <button id="raceBtn" class="btn primary" type="button" disabled>레이스 시작</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="screen-race" class="screen">
+        <div class="race-wrap">
+          <canvas id="raceCanvas" aria-label="레이스 화면"></canvas>
+          <div id="countdown" class="countdown hidden" aria-live="polite"></div>
+          <div class="speed-bar" role="group" aria-label="배속">
+            <button class="speed-btn is-active" type="button" data-speed="1">1x</button>
+            <button class="speed-btn" type="button" data-speed="2">2x</button>
+            <button class="speed-btn" type="button" data-speed="3">3x</button>
+            <button class="speed-btn" type="button" data-speed="4">4x</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="screen-result" class="screen">
+        <div class="panel result-panel">
+          <p class="eyebrow">레이스 결과</p>
+          <h2 id="winnerTitle">결과</h2>
+          <ol id="rankList" class="rank-list"></ol>
+          <div class="setup-actions">
+            <button id="setupAgainBtn" class="btn ghost" type="button">캐릭터 다시 고르기</button>
+            <button id="rerunBtn" class="btn primary" type="button">다시 달리기</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="game.js"></script>
+</body>
+</html>
