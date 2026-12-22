@@ -59,9 +59,9 @@
     muted: false,
     speed: 1,
     raf: 0,
-    audio: null,
-    master: null,
-    silentAudio: null,
+    beatAudio: null,
+    sfxPool: null,
+    htmlUnlocked: false,
     beatTimer: 0,
     beatStep: 0,
     nextBeat: 0,
@@ -87,28 +87,105 @@
       .replaceAll('"', "&quot;");
   }
 
-  function makeSilentWavUrl() {
-    const sampleRate = 8000;
-    const samples = 800;
-    const buffer = new ArrayBuffer(44 + samples * 2);
+  const SAMPLE_RATE = 16000;
+  const wavCache = {};
+
+  function encodeWavUrl(samples) {
+    const n = samples.length;
+    const buffer = new ArrayBuffer(44 + n * 2);
     const view = new DataView(buffer);
     const writeStr = (offset, text) => {
       for (let i = 0; i < text.length; i += 1) view.setUint8(offset + i, text.charCodeAt(i));
     };
     writeStr(0, "RIFF");
-    view.setUint32(4, 36 + samples * 2, true);
+    view.setUint32(4, 36 + n * 2, true);
     writeStr(8, "WAVE");
     writeStr(12, "fmt ");
     view.setUint32(16, 16, true);
     view.setUint16(20, 1, true);
     view.setUint16(22, 1, true);
-    view.setUint32(24, sampleRate, true);
-    view.setUint32(28, sampleRate * 2, true);
+    view.setUint32(24, SAMPLE_RATE, true);
+    view.setUint32(28, SAMPLE_RATE * 2, true);
     view.setUint16(32, 2, true);
     view.setUint16(34, 16, true);
     writeStr(36, "data");
-    view.setUint32(40, samples * 2, true);
-    return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+    view.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i += 1) {
+      const sample = clamp(samples[i], -1, 1);
+      view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+    }
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return `data:audio/wav;base64,${btoa(binary)}`;
+  }
+
+  function waveSample(type, freq, time) {
+    if (!freq) return 0;
+    const phase = (freq * time) % 1;
+    if (type === "square") return phase < 0.5 ? 1 : -1;
+    if (type === "triangle") return 1 - 4 * Math.abs(phase - 0.5);
+    return Math.sin(2 * Math.PI * freq * time);
+  }
+
+  function mixTone(target, startSec, freq, duration, type, gain) {
+    const start = Math.floor(startSec * SAMPLE_RATE);
+    const len = Math.max(1, Math.floor(duration * SAMPLE_RATE));
+    const safeGain = Math.max(gain, 0.0001);
+    for (let i = 0; i < len; i += 1) {
+      const idx = start + i;
+      if (idx >= target.length) break;
+      const time = i / SAMPLE_RATE;
+      const env = safeGain * (0.0001 / safeGain) ** (time / duration);
+      target[idx] += waveSample(type, freq, time) * env;
+    }
+  }
+
+  function mixNoise(target, startSec, duration, gain) {
+    const start = Math.floor(startSec * SAMPLE_RATE);
+    const len = Math.max(1, Math.floor(duration * SAMPLE_RATE));
+    const safeGain = Math.max(gain, 0.0001);
+    for (let i = 0; i < len; i += 1) {
+      const idx = start + i;
+      if (idx >= target.length) break;
+      const time = i / SAMPLE_RATE;
+      const env = safeGain * (0.0001 / safeGain) ** (time / duration);
+      target[idx] += (Math.random() * 2 - 1) * env;
+    }
+  }
+
+  function toneUrl(freq, duration, type, gain) {
+    const key = `t:${freq}:${duration}:${type}:${gain}`;
+    if (!wavCache[key]) {
+      const samples = new Float32Array(Math.floor(SAMPLE_RATE * duration) + 8);
+      mixTone(samples, 0, freq, duration, type, gain);
+      wavCache[key] = encodeWavUrl(samples);
+    }
+    return wavCache[key];
+  }
+
+  function beatUrl() {
+    if (wavCache.beat) return wavCache.beat;
+    const stepDur = 60 / 148 / 2;
+    const steps = 16;
+    const samples = new Float32Array(Math.ceil(SAMPLE_RATE * stepDur * steps) + 8);
+    const bass = [110, 110, 146, 130, 110, 98, 130, 146];
+    const lead = [523, 0, 659, 784, 659, 0, 587, 523, 494, 0, 523, 659, 784, 880, 784, 659];
+    for (let step = 0; step < steps; step += 1) {
+      const time = step * stepDur;
+      if (step % 4 === 0) mixTone(samples, time, 90, 0.12, "sine", 0.22);
+      if (step % 8 === 4) {
+        mixTone(samples, time, 180, 0.08, "triangle", 0.1);
+        mixNoise(samples, time, 0.06, 0.07);
+      }
+      if (step % 2 === 0) mixNoise(samples, time, 0.03, 0.04);
+      mixTone(samples, time, bass[step % 8], 0.16, "square", 0.08);
+      if (lead[step % 16]) mixTone(samples, time, lead[step % 16], 0.12, "square", 0.08);
+    }
+    wavCache.beat = encodeWavUrl(samples);
+    return wavCache.beat;
   }
 
   function setPlaybackSession() {
@@ -119,60 +196,82 @@
     }
   }
 
-  function outputNode() {
-    if (!state.audio) return null;
-    if (!state.master) {
-      state.master = state.audio.createGain();
-      state.master.gain.value = 1;
-      state.master.connect(state.audio.destination);
-    }
-    return state.master;
+  function makePlayer(loop) {
+    const audio = document.createElement("audio");
+    audio.setAttribute("playsinline", "");
+    audio.setAttribute("webkit-playsinline", "");
+    audio.setAttribute("x-webkit-airplay", "deny");
+    audio.preload = "auto";
+    audio.loop = !!loop;
+    audio.style.cssText = "position:absolute;width:0;height:0;opacity:0;pointer-events:none;";
+    document.body.appendChild(audio);
+    return audio;
   }
 
-  function playSilentHtmlAudio() {
-    if (!state.silentAudio) {
-      state.silentAudio = document.createElement("audio");
-      state.silentAudio.setAttribute("playsinline", "");
-      state.silentAudio.setAttribute("webkit-playsinline", "");
-      state.silentAudio.setAttribute("x-webkit-airplay", "deny");
-      state.silentAudio.preload = "auto";
-      state.silentAudio.loop = true;
-      state.silentAudio.volume = 0.01;
-      state.silentAudio.src = makeSilentWavUrl();
-      state.silentAudio.style.cssText = "position:absolute;width:0;height:0;opacity:0;pointer-events:none;";
-      document.body.appendChild(state.silentAudio);
+  function beatRate() {
+    return Math.max(1, state.speed * 0.55 + 0.45);
+  }
+
+  function getBeatAudio() {
+    if (!state.beatAudio) {
+      state.beatAudio = makePlayer(true);
+      state.beatAudio.src = beatUrl();
     }
-    const playPromise = state.silentAudio.play();
+    return state.beatAudio;
+  }
+
+  function playHtml(url) {
+    if (state.muted) return;
+    if (!state.sfxPool) state.sfxPool = [];
+    let audio = state.sfxPool.find((item) => item.paused || item.ended);
+    if (!audio) {
+      if (state.sfxPool.length >= 8) audio = state.sfxPool[0];
+      else {
+        audio = makePlayer(false);
+        state.sfxPool.push(audio);
+      }
+    }
+    audio.muted = false;
+    audio.src = url;
+    const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === "function") playPromise.catch(() => {});
   }
 
-  function unlockSilentBuffer() {
-    if (!state.audio) return;
-    try {
-      const buffer = state.audio.createBuffer(1, 1, state.audio.sampleRate || 22050);
-      const src = state.audio.createBufferSource();
-      src.buffer = buffer;
-      src.connect(outputNode());
-      src.start(0);
-    } catch (err) {
-      /* ignore unlock failures */
+  function unlockPlayer(audio) {
+    audio.muted = true;
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === "function") {
+      return playPromise
+        .then(() => {
+          if (!(state.beatOn && audio === state.beatAudio)) audio.pause();
+          audio.muted = state.muted;
+        })
+        .catch(() => {});
     }
+    audio.muted = state.muted;
+    return Promise.resolve();
   }
 
   function unlockAudio() {
     setPlaybackSession();
-    if (!state.audio) {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) state.audio = new AudioCtx();
+    const beat = getBeatAudio();
+    if (!state.sfxPool) state.sfxPool = [];
+    if (!state.sfxPool.length) {
+      const sfx = makePlayer(false);
+      sfx.src = toneUrl(740, 0.1, "triangle", 0.12);
+      state.sfxPool.push(sfx);
     }
-    if (!state.audio) return Promise.resolve();
-    outputNode();
-    playSilentHtmlAudio();
-    unlockSilentBuffer();
-    if (state.audio.state === "suspended" || state.audio.state === "interrupted") {
-      return state.audio.resume().catch(() => {});
+    if (state.htmlUnlocked) {
+      if (state.beatOn && beat.paused) {
+        beat.muted = state.muted;
+        const playPromise = beat.play();
+        if (playPromise && typeof playPromise.catch === "function") playPromise.catch(() => {});
+      }
+      return Promise.resolve();
     }
-    return Promise.resolve();
+    return Promise.all([unlockPlayer(beat), unlockPlayer(state.sfxPool[0])]).then(() => {
+      state.htmlUnlocked = true;
+    });
   }
 
   function ensureAudio() {
@@ -180,99 +279,37 @@
   }
 
   function tone(freq, duration, type = "sine", gain = 0.08) {
-    if (state.muted || !state.audio) return;
-    if (state.audio.state !== "running") unlockAudio();
-    const dest = outputNode();
-    if (!dest) return;
-    const now = state.audio.currentTime;
-    const osc = state.audio.createOscillator();
-    const amp = state.audio.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-    amp.gain.setValueAtTime(gain, now);
-    amp.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-    osc.connect(amp);
-    amp.connect(dest);
-    osc.start(now);
-    osc.stop(now + duration);
-  }
-
-  function noiseBurst(duration, gain = 0.05, time) {
-    if (state.muted || !state.audio) return;
-    const dest = outputNode();
-    if (!dest) return;
-    const when = typeof time === "number" ? time : state.audio.currentTime;
-    const length = Math.floor(state.audio.sampleRate * duration);
-    const buffer = state.audio.createBuffer(1, length, state.audio.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i += 1) data[i] = Math.random() * 2 - 1;
-    const src = state.audio.createBufferSource();
-    const amp = state.audio.createGain();
-    src.buffer = buffer;
-    amp.gain.setValueAtTime(gain, when);
-    amp.gain.exponentialRampToValueAtTime(0.0001, when + duration);
-    src.connect(amp);
-    amp.connect(dest);
-    src.start(when);
-  }
-
-  function playBeatStep(step, time) {
-    if (state.muted || !state.audio) return;
-    const dest = outputNode();
-    if (!dest) return;
-    const oscAt = (freq, dur, type, gain) => {
-      const osc = state.audio.createOscillator();
-      const amp = state.audio.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, time);
-      amp.gain.setValueAtTime(gain, time);
-      amp.gain.exponentialRampToValueAtTime(0.0001, time + dur);
-      osc.connect(amp);
-      amp.connect(dest);
-      osc.start(time);
-      osc.stop(time + dur);
-    };
-
-    if (step % 4 === 0) oscAt(90, 0.12, "sine", 0.16);
-    if (step % 8 === 4) {
-      oscAt(180, 0.08, "triangle", 0.07);
-      noiseBurst(0.06, 0.05, time);
-    }
-    if (step % 2 === 0) noiseBurst(0.03, 0.03, time);
-
-    const bass = [110, 110, 146, 130, 110, 98, 130, 146];
-    oscAt(bass[step % 8], 0.16, "square", 0.05);
-
-    const lead = [523, 0, 659, 784, 659, 0, 587, 523, 494, 0, 523, 659, 784, 880, 784, 659];
-    const note = lead[step % 16];
-    if (note) oscAt(note, 0.12, "square", 0.055);
+    if (state.muted) return;
+    playHtml(toneUrl(freq, duration, type, gain));
   }
 
   function startBeat() {
-    if (!state.audio) unlockAudio();
-    if (!state.audio) return;
-    if (state.audio.state !== "running") unlockAudio();
+    unlockAudio();
     stopBeat();
     state.beatOn = true;
-    state.beatStep = 0;
-    state.nextBeat = state.audio.currentTime + 0.05;
-    const tick = () => {
-      if (!state.beatOn || !state.audio) return;
-      const stepDur = 60 / (148 * Math.max(1, state.speed * 0.55 + 0.45)) / 2;
-      while (state.nextBeat < state.audio.currentTime + 0.12) {
-        playBeatStep(state.beatStep, state.nextBeat);
-        state.nextBeat += stepDur;
-        state.beatStep += 1;
-      }
-      state.beatTimer = window.setTimeout(tick, 30);
-    };
-    tick();
+    const beat = getBeatAudio();
+    beat.loop = true;
+    beat.muted = state.muted;
+    beat.playbackRate = beatRate();
+    try {
+      beat.currentTime = 0;
+    } catch (err) {
+      /* iOS may reject currentTime before metadata */
+    }
+    const playPromise = beat.play();
+    if (playPromise && typeof playPromise.catch === "function") playPromise.catch(() => {});
   }
 
   function stopBeat() {
     state.beatOn = false;
-    if (state.beatTimer) window.clearTimeout(state.beatTimer);
-    state.beatTimer = 0;
+    if (state.beatAudio) {
+      state.beatAudio.pause();
+      try {
+        state.beatAudio.currentTime = 0;
+      } catch (err) {
+        /* ignore */
+      }
+    }
   }
 
   function shade(hex, amount) {
@@ -880,7 +917,7 @@
     racer.mood = event.mood;
     if (event.back) racer.progress = clamp(racer.progress - event.back, 0, 0.98);
     if (event.jump) racer.progress = clamp(racer.progress + event.jump, 0, 0.98);
-    tone(event.speed < 1 ? 220 : 740, 0.1, "square", 0.04);
+    tone(event.speed < 1 ? 220 : 740, 0.1, "square", 0.1);
   }
 
   function startRace() {
@@ -1016,6 +1053,7 @@
     speedButtons.forEach((btn) => {
       btn.classList.toggle("is-active", Number(btn.dataset.speed) === state.speed);
     });
+    if (state.beatAudio) state.beatAudio.playbackRate = beatRate();
   }
 
   function bind() {
@@ -1029,7 +1067,7 @@
     });
 
     document.getElementById("startBtn").addEventListener("click", () => {
-      unlockAudio();
+      unlockAudio().then(() => tone(740, 0.12, "triangle", 0.14));
       showScreen("setup");
       renderSetup();
     });
@@ -1044,7 +1082,14 @@
       unlockAudio();
       state.muted = !state.muted;
       muteBtn.textContent = state.muted ? "무음" : "소리";
-      if (state.silentAudio) state.silentAudio.muted = state.muted;
+      if (state.beatAudio) state.beatAudio.muted = state.muted;
+      (state.sfxPool || []).forEach((audio) => {
+        audio.muted = state.muted;
+      });
+      if (!state.muted && state.beatOn && state.beatAudio) {
+        const playPromise = state.beatAudio.play();
+        if (playPromise && typeof playPromise.catch === "function") playPromise.catch(() => {});
+      }
     });
     speedButtons.forEach((btn) => {
       btn.addEventListener("click", () => setSpeed(Number(btn.dataset.speed)));
