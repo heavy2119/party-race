@@ -381,6 +381,28 @@ h2 {
   height: 100%;
 }
 
+.race-controls {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 3;
+  display: flex;
+  gap: 6px;
+}
+
+.race-ctrl {
+  min-width: 52px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(16, 22, 40, 0.86);
+  color: var(--text);
+  font-weight: 800;
+  font-size: 13px;
+  cursor: pointer;
+}
+
 .countdown {
   position: absolute;
   inset: 0;
@@ -392,6 +414,35 @@ h2 {
   text-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   background: rgba(8, 12, 24, 0.28);
   pointer-events: none;
+}
+
+.pause-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  background: rgba(8, 12, 24, 0.62);
+}
+
+.pause-overlay strong {
+  font-size: clamp(28px, 8vw, 44px);
+  letter-spacing: -0.04em;
+}
+
+.pause-actions {
+  display: flex;
+  gap: 8px;
+  width: min(360px, calc(100% - 24px));
+}
+
+.pause-actions .btn {
+  flex: 1 1 0;
+  white-space: nowrap;
+  padding: 0 10px;
 }
 
 .speed-bar {
@@ -594,6 +645,31 @@ h2 {
     bottom: 8px;
     transform: translateX(-50%);
   }
+
+  .race-controls {
+    top: 8px;
+    left: 8px;
+  }
+
+  .race-ctrl {
+    min-width: 48px;
+    min-height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .pause-overlay {
+    gap: 10px;
+  }
+
+  .pause-overlay strong {
+    font-size: 28px;
+  }
+
+  .pause-actions .btn {
+    min-height: 40px;
+    font-size: 14px;
+  }
 }
 
 html.is-compact #app {
@@ -706,6 +782,31 @@ html.is-compact .speed-bar {
   transform: translateX(-50%);
 }
 
+html.is-compact .race-controls {
+  top: 8px;
+  left: 8px;
+}
+
+html.is-compact .race-ctrl {
+  min-width: 48px;
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+html.is-compact .pause-overlay {
+  gap: 10px;
+}
+
+html.is-compact .pause-overlay strong {
+  font-size: 28px;
+}
+
+html.is-compact .pause-actions .btn {
+  min-height: 40px;
+  font-size: 14px;
+}
+
 @media (orientation: landscape) and (max-width: 960px) {
   #app {
     padding:
@@ -815,6 +916,31 @@ html.is-compact .speed-bar {
     right: auto;
     bottom: 8px;
     transform: translateX(-50%);
+  }
+
+  .race-controls {
+    top: 8px;
+    left: 8px;
+  }
+
+  .race-ctrl {
+    min-width: 48px;
+    min-height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .pause-overlay {
+    gap: 10px;
+  }
+
+  .pause-overlay strong {
+    font-size: 28px;
+  }
+
+  .pause-actions .btn {
+    min-height: 40px;
+    font-size: 14px;
   }
 }
 
