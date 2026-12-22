@@ -60,6 +60,8 @@
     speed: 1,
     raf: 0,
     audio: null,
+    master: null,
+    silentAudio: null,
     beatTimer: 0,
     beatStep: 0,
     nextBeat: 0,
@@ -85,16 +87,103 @@
       .replaceAll('"', "&quot;");
   }
 
-  function ensureAudio() {
+  function makeSilentWavUrl() {
+    const sampleRate = 8000;
+    const samples = 800;
+    const buffer = new ArrayBuffer(44 + samples * 2);
+    const view = new DataView(buffer);
+    const writeStr = (offset, text) => {
+      for (let i = 0; i < text.length; i += 1) view.setUint8(offset + i, text.charCodeAt(i));
+    };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + samples * 2, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, samples * 2, true);
+    return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+  }
+
+  function setPlaybackSession() {
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = "playback";
+    } catch (err) {
+      /* older Safari */
+    }
+  }
+
+  function outputNode() {
+    if (!state.audio) return null;
+    if (!state.master) {
+      state.master = state.audio.createGain();
+      state.master.gain.value = 1;
+      state.master.connect(state.audio.destination);
+    }
+    return state.master;
+  }
+
+  function playSilentHtmlAudio() {
+    if (!state.silentAudio) {
+      state.silentAudio = document.createElement("audio");
+      state.silentAudio.setAttribute("playsinline", "");
+      state.silentAudio.setAttribute("webkit-playsinline", "");
+      state.silentAudio.setAttribute("x-webkit-airplay", "deny");
+      state.silentAudio.preload = "auto";
+      state.silentAudio.loop = true;
+      state.silentAudio.volume = 0.01;
+      state.silentAudio.src = makeSilentWavUrl();
+      state.silentAudio.style.cssText = "position:absolute;width:0;height:0;opacity:0;pointer-events:none;";
+      document.body.appendChild(state.silentAudio);
+    }
+    const playPromise = state.silentAudio.play();
+    if (playPromise && typeof playPromise.catch === "function") playPromise.catch(() => {});
+  }
+
+  function unlockSilentBuffer() {
+    if (!state.audio) return;
+    try {
+      const buffer = state.audio.createBuffer(1, 1, state.audio.sampleRate || 22050);
+      const src = state.audio.createBufferSource();
+      src.buffer = buffer;
+      src.connect(outputNode());
+      src.start(0);
+    } catch (err) {
+      /* ignore unlock failures */
+    }
+  }
+
+  function unlockAudio() {
+    setPlaybackSession();
     if (!state.audio) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (AudioCtx) state.audio = new AudioCtx();
     }
-    if (state.audio && state.audio.state === "suspended") state.audio.resume();
+    if (!state.audio) return Promise.resolve();
+    outputNode();
+    playSilentHtmlAudio();
+    unlockSilentBuffer();
+    if (state.audio.state === "suspended" || state.audio.state === "interrupted") {
+      return state.audio.resume().catch(() => {});
+    }
+    return Promise.resolve();
   }
 
-  function tone(freq, duration, type = "sine", gain = 0.05) {
+  function ensureAudio() {
+    return unlockAudio();
+  }
+
+  function tone(freq, duration, type = "sine", gain = 0.08) {
     if (state.muted || !state.audio) return;
+    if (state.audio.state !== "running") unlockAudio();
+    const dest = outputNode();
+    if (!dest) return;
     const now = state.audio.currentTime;
     const osc = state.audio.createOscillator();
     const amp = state.audio.createGain();
@@ -103,13 +192,16 @@
     amp.gain.setValueAtTime(gain, now);
     amp.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     osc.connect(amp);
-    amp.connect(state.audio.destination);
+    amp.connect(dest);
     osc.start(now);
     osc.stop(now + duration);
   }
 
-  function noiseBurst(duration, gain = 0.04) {
+  function noiseBurst(duration, gain = 0.05, time) {
     if (state.muted || !state.audio) return;
+    const dest = outputNode();
+    if (!dest) return;
+    const when = typeof time === "number" ? time : state.audio.currentTime;
     const length = Math.floor(state.audio.sampleRate * duration);
     const buffer = state.audio.createBuffer(1, length, state.audio.sampleRate);
     const data = buffer.getChannelData(0);
@@ -117,15 +209,17 @@
     const src = state.audio.createBufferSource();
     const amp = state.audio.createGain();
     src.buffer = buffer;
-    amp.gain.setValueAtTime(gain, state.audio.currentTime);
-    amp.gain.exponentialRampToValueAtTime(0.0001, state.audio.currentTime + duration);
+    amp.gain.setValueAtTime(gain, when);
+    amp.gain.exponentialRampToValueAtTime(0.0001, when + duration);
     src.connect(amp);
-    amp.connect(state.audio.destination);
-    src.start();
+    amp.connect(dest);
+    src.start(when);
   }
 
   function playBeatStep(step, time) {
     if (state.muted || !state.audio) return;
+    const dest = outputNode();
+    if (!dest) return;
     const oscAt = (freq, dur, type, gain) => {
       const osc = state.audio.createOscillator();
       const amp = state.audio.createGain();
@@ -134,28 +228,30 @@
       amp.gain.setValueAtTime(gain, time);
       amp.gain.exponentialRampToValueAtTime(0.0001, time + dur);
       osc.connect(amp);
-      amp.connect(state.audio.destination);
+      amp.connect(dest);
       osc.start(time);
       osc.stop(time + dur);
     };
 
-    if (step % 4 === 0) oscAt(90, 0.12, "sine", 0.09);
+    if (step % 4 === 0) oscAt(90, 0.12, "sine", 0.16);
     if (step % 8 === 4) {
-      oscAt(180, 0.08, "triangle", 0.04);
-      noiseBurst(0.06, 0.03);
+      oscAt(180, 0.08, "triangle", 0.07);
+      noiseBurst(0.06, 0.05, time);
     }
-    if (step % 2 === 0) noiseBurst(0.03, 0.015);
+    if (step % 2 === 0) noiseBurst(0.03, 0.03, time);
 
     const bass = [110, 110, 146, 130, 110, 98, 130, 146];
-    oscAt(bass[step % 8], 0.16, "square", 0.025);
+    oscAt(bass[step % 8], 0.16, "square", 0.05);
 
     const lead = [523, 0, 659, 784, 659, 0, 587, 523, 494, 0, 523, 659, 784, 880, 784, 659];
     const note = lead[step % 16];
-    if (note) oscAt(note, 0.12, "square", 0.03);
+    if (note) oscAt(note, 0.12, "square", 0.055);
   }
 
   function startBeat() {
+    if (!state.audio) unlockAudio();
     if (!state.audio) return;
+    if (state.audio.state !== "running") unlockAudio();
     stopBeat();
     state.beatOn = true;
     state.beatStep = 0;
@@ -792,7 +888,7 @@
       showMsg("캐릭터를 2명 이상 골라 주세요.");
       return;
     }
-    ensureAudio();
+    unlockAudio();
     const racers = makeRacers();
     if (state.raf) cancelAnimationFrame(state.raf);
     showScreen("race");
@@ -817,7 +913,7 @@
     let step = 0;
     const tick = () => {
       countdownEl.textContent = countdown[step];
-      tone(step === 3 ? 660 : 420, 0.12, "triangle", 0.06);
+      tone(step === 3 ? 660 : 420, 0.12, "triangle", 0.09);
       step += 1;
       if (step < countdown.length) window.setTimeout(tick, 700);
       else {
@@ -923,8 +1019,17 @@
   }
 
   function bind() {
+    const unlockOnGesture = () => {
+      unlockAudio();
+    };
+    window.addEventListener("pointerdown", unlockOnGesture, { passive: true });
+    window.addEventListener("touchstart", unlockOnGesture, { passive: true });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && state.racing) unlockAudio();
+    });
+
     document.getElementById("startBtn").addEventListener("click", () => {
-      ensureAudio();
+      unlockAudio();
       showScreen("setup");
       renderSetup();
     });
@@ -936,9 +1041,10 @@
     });
     document.getElementById("rerunBtn").addEventListener("click", startRace);
     muteBtn.addEventListener("click", () => {
-      ensureAudio();
+      unlockAudio();
       state.muted = !state.muted;
       muteBtn.textContent = state.muted ? "무음" : "소리";
+      if (state.silentAudio) state.silentAudio.muted = state.muted;
     });
     speedButtons.forEach((btn) => {
       btn.addEventListener("click", () => setSpeed(Number(btn.dataset.speed)));
