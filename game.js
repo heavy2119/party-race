@@ -331,12 +331,20 @@
   function resumeWebAudio() {
     const ctx = ensureWebAudio();
     if (!ctx) return Promise.resolve();
-    const resumePromise = ctx.state === "suspended" ? ctx.resume() : Promise.resolve();
+    const resumePromise = ctx.state !== "running" ? ctx.resume() : Promise.resolve();
     return Promise.resolve(resumePromise).then(() => {
       if (!state.sfxStreamAudio) return;
       state.sfxStreamAudio.muted = state.muted;
       const playPromise = state.sfxStreamAudio.play();
-      if (playPromise && typeof playPromise.catch === "function") return playPromise.catch(() => {});
+      if (playPromise && typeof playPromise.catch === "function") {
+        return playPromise.catch(() => {
+          try {
+            state.masterGain.connect(ctx.destination);
+          } catch (err) {
+            /* already connected */
+          }
+        });
+      }
       return undefined;
     }).catch(() => {});
   }
@@ -1303,6 +1311,9 @@
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden && state.racing) unlockAudio();
     });
+    window.addEventListener("pageshow", () => {
+      unlockAudio();
+    });
 
     document.getElementById("startBtn").addEventListener("click", () => {
       unlockAudio().then(() => tone(740, 0.12, "triangle", 0.14));
@@ -1338,9 +1349,22 @@
       btn.addEventListener("click", () => setSpeed(Number(btn.dataset.speed)));
     });
 
+    const isStandalone = () => window.navigator.standalone === true
+      || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+    const measureViewportHeight = () => {
+      if (isStandalone()) {
+        const probe = document.createElement("div");
+        probe.style.cssText = "position:fixed;left:0;top:0;width:0;height:100vh;height:100lvh;visibility:hidden;pointer-events:none;";
+        document.documentElement.appendChild(probe);
+        const probed = probe.offsetHeight;
+        probe.remove();
+        return Math.max(probed, window.innerHeight || 0, Math.round((window.visualViewport && window.visualViewport.height) || 0));
+      }
+      return Math.round((window.visualViewport && window.visualViewport.height) || window.innerHeight);
+    };
     const syncAppHeight = () => {
-      const height = Math.round((window.visualViewport && window.visualViewport.height) || window.innerHeight);
-      document.documentElement.style.setProperty("--app-height", `${height}px`);
+      document.documentElement.classList.toggle("is-standalone", isStandalone());
+      document.documentElement.style.setProperty("--app-height", `${measureViewportHeight()}px`);
     };
     const onResize = () => {
       syncAppHeight();

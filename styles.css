@@ -57,6 +57,13 @@ input {
     calc(12px + var(--safe-left));
 }
 
+html.is-standalone,
+html.is-standalone body,
+html.is-standalone #app {
+  height: 100vh;
+  height: 100lvh;
+}
+
 .topbar {
   display: flex;
   align-items: center;
