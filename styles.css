@@ -407,7 +407,7 @@ h2 {
   list-style: none;
   margin: 14px 0;
   padding: 0;
-  overflow: auto;
+  overflow: hidden;
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
@@ -464,6 +464,23 @@ h2 {
 }
 
 @media (orientation: landscape) and (max-height: 500px) {
+  #app {
+    padding:
+      calc(6px + var(--safe-top))
+      calc(10px + var(--safe-right))
+      calc(6px + var(--safe-bottom))
+      calc(10px + var(--safe-left));
+  }
+
+  .topbar {
+    min-height: 36px;
+  }
+
+  .brand-mark {
+    width: 28px;
+    height: 28px;
+  }
+
   .hero {
     padding-top: 0;
   }
@@ -476,7 +493,107 @@ h2 {
     font-size: 32px;
   }
 
+  .panel {
+    padding: 8px 10px;
+  }
+
+  .setup-head h2,
+  .result-panel h2 {
+    font-size: 20px;
+  }
+
+  .hint,
+  .result-panel .eyebrow {
+    display: none;
+  }
+
   .char-grid {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    overflow: hidden;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .char-card {
+    min-height: 0;
+    padding: 4px 3px 3px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .char-card canvas {
+    width: min(42px, 100%);
+    height: auto;
+    aspect-ratio: 1;
+    margin: 0 auto 2px;
+  }
+
+  .char-card strong {
+    font-size: 11px;
+  }
+
+  .setup-actions {
+    margin-top: 8px;
+  }
+
+  .btn {
+    min-height: 40px;
+  }
+
+  .rank-list {
+    margin: 8px 0;
+    overflow: hidden;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .rank-list li {
+    padding: 6px 8px;
+    grid-template-columns: 40px 28px minmax(0, 1fr);
+  }
+
+  .rank-list canvas {
+    width: 28px;
+    height: 28px;
+  }
+
+  .speed-bar {
+    left: 50%;
+    right: auto;
+    bottom: 8px;
+    transform: translateX(-50%);
+  }
+}
+
+@media (max-height: 740px) and (orientation: portrait) {
+  .result-panel h2 {
+    font-size: 22px;
+  }
+
+  .result-panel .eyebrow {
+    margin-bottom: 4px;
+  }
+
+  .rank-list {
+    gap: 4px;
+    margin: 8px 0;
+  }
+
+  .rank-list li {
+    padding: 5px 8px;
+  }
+
+  .rank-list canvas {
+    width: 28px;
+    height: 28px;
+  }
+
+  .setup-actions .btn {
+    min-height: 42px;
+    padding: 0 10px;
+    font-size: 14px;
+    white-space: nowrap;
   }
 }

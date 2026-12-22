@@ -1044,7 +1044,7 @@
     const laneCount = racers.length;
     const laneH = (height - padY * 2) / laneCount;
     const startX = padX + Math.min(86, width * 0.18);
-    const finishX = width - padX - 18;
+    const finishX = width - padX - 40;
     const trackW = Math.max(40, finishX - startX);
 
     for (let i = 0; i < 12; i += 1) {
@@ -1079,7 +1079,19 @@
       drawCharacter(ctx, racer, size, time, racer.mood);
       ctx.restore();
 
-      if (racer.eventText && racer.effectLeft > 0) {
+      if (racer.finished && racer.place) {
+        const badge = `${racer.place}등`;
+        ctx.font = `900 ${Math.max(12, Math.min(16, laneH * 0.36))}px sans-serif`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "rgba(8, 12, 24, 0.72)";
+        ctx.fillStyle = racer.place === 1 ? "#ffd166" : "#f6f1e8";
+        const badgeX = finishX + 16;
+        const badgeY = y + laneH / 2;
+        ctx.strokeText(badge, badgeX, badgeY);
+        ctx.fillText(badge, badgeX, badgeY);
+      } else if (racer.eventText && racer.effectLeft > 0) {
         drawCaption(racer.eventText, x, Math.max(4, y - 2), width);
       }
     });
@@ -1094,6 +1106,7 @@
       speedMul: 1,
       finished: false,
       finishTime: 0,
+      place: 0,
       mood: "run",
       eventId: "",
       eventText: "",
@@ -1230,6 +1243,11 @@
           racer.progress = 1;
           racer.finished = true;
           racer.finishTime = raceTime;
+          racer.place = racers.filter((item) => item.finished).length;
+          racer.effectLeft = 0;
+          racer.eventId = "";
+          racer.eventText = "";
+          racer.mood = "boost";
           finishedCount += 1;
         }
       });
