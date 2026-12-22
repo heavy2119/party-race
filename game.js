@@ -22,14 +22,16 @@
   ];
 
   const EVENTS = [
-    { id: "banana", text: "바나나를 밟았다!", speed: 0.22, duration: 1.7, mood: "ouch" },
-    { id: "boost", text: "부스터 발동!", speed: 1.85, duration: 1.15, mood: "boost" },
-    { id: "nap", text: "갑자기 낮잠!", speed: 0.02, duration: 1.7, mood: "sleep" },
-    { id: "snack", text: "간식을 먹었다!", speed: 1.55, duration: 1.25, mood: "eat" },
-    { id: "wind", text: "돌풍에 휘청!", speed: 0.4, duration: 1.05, mood: "ouch" },
-    { id: "cheer", text: "응원을 받았다!", speed: 1.4, duration: 1.05, mood: "boost" },
-    { id: "slip", text: "바닥이 미끄럽다!", speed: 0.3, duration: 1.1, mood: "ouch", back: 0.03 },
-    { id: "short", text: "지름길 발견!", speed: 1.25, duration: 0.7, mood: "boost", jump: 0.05 },
+    { id: "banana", text: "바나나를 밟았다!", speed: 0.12, duration: 1.8, mood: "ouch" },
+    { id: "boost", text: "부스터 발동!", speed: 2.25, duration: 1.3, mood: "boost" },
+    { id: "nap", text: "갑자기 낮잠!", speed: 0.02, duration: 1.9, mood: "sleep" },
+    { id: "snack", text: "간식을 먹었다!", speed: 1.85, duration: 1.3, mood: "eat" },
+    { id: "wind", text: "돌풍에 휘청!", speed: 0.28, duration: 1.2, mood: "ouch" },
+    { id: "cheer", text: "응원을 받았다!", speed: 1.75, duration: 1.2, mood: "boost" },
+    { id: "slip", text: "바닥이 미끄럽다!", speed: 0.18, duration: 1.2, mood: "ouch", back: 0.06 },
+    { id: "short", text: "지름길 발견!", speed: 1.5, duration: 0.9, mood: "boost", jump: 0.07 },
+    { id: "stumble", text: "넘어졌다!", speed: 0.08, duration: 1.4, mood: "ouch", back: 0.08 },
+    { id: "surge", text: "막판 스퍼트!", speed: 2.45, duration: 1.15, mood: "boost", jump: 0.05 },
   ];
 
   const screens = {
@@ -168,21 +170,60 @@
 
   function beatUrl() {
     if (wavCache.beat) return wavCache.beat;
-    const stepDur = 60 / 148 / 2;
-    const steps = 16;
-    const samples = new Float32Array(Math.ceil(SAMPLE_RATE * stepDur * steps) + 8);
-    const bass = [110, 110, 146, 130, 110, 98, 130, 146];
-    const lead = [523, 0, 659, 784, 659, 0, 587, 523, 494, 0, 523, 659, 784, 880, 784, 659];
+    const bpm = 142;
+    const stepDur = 60 / bpm / 4;
+    const bars = 8;
+    const steps = bars * 16;
+    const samples = new Float32Array(Math.ceil(SAMPLE_RATE * stepDur * steps) + 32);
+    const leads = [
+      [659, 0, 784, 880, 784, 659, 523, 659, 784, 0, 880, 988, 880, 784, 659, 784],
+      [523, 587, 659, 0, 587, 659, 784, 659, 587, 523, 494, 523, 587, 659, 784, 659],
+      [784, 880, 988, 1046, 988, 880, 784, 880, 0, 784, 880, 988, 880, 784, 659, 784],
+      [494, 0, 523, 0, 587, 659, 587, 523, 494, 440, 494, 523, 587, 659, 784, 880],
+    ];
+    const basses = [
+      [110, 0, 110, 0, 110, 0, 146, 0, 110, 0, 98, 0, 110, 0, 130, 0],
+      [98, 0, 98, 110, 0, 98, 0, 87, 98, 0, 110, 0, 130, 0, 110, 98],
+      [130, 0, 130, 0, 146, 0, 130, 0, 110, 0, 130, 146, 0, 130, 0, 110],
+      [87, 0, 98, 0, 110, 0, 130, 0, 146, 0, 130, 0, 110, 0, 98, 87],
+    ];
+
     for (let step = 0; step < steps; step += 1) {
+      const bar = Math.floor(step / 16);
+      const beat = step % 16;
+      const section = Math.floor(bar / 2);
       const time = step * stepDur;
-      if (step % 4 === 0) mixTone(samples, time, 90, 0.12, "sine", 0.22);
-      if (step % 8 === 4) {
-        mixTone(samples, time, 180, 0.08, "triangle", 0.1);
-        mixNoise(samples, time, 0.06, 0.07);
+      const busy = section >= 2;
+      const fill = bar === 6;
+      const drop = bar === 7 && beat < 8;
+
+      if (!drop && (beat % 8 === 0 || (busy && beat % 8 === 4) || (fill && beat % 4 === 0))) {
+        mixTone(samples, time, beat % 8 === 0 ? 58 : 74, 0.08, "sine", beat % 8 === 0 ? 0.18 : 0.09);
       }
-      if (step % 2 === 0) mixNoise(samples, time, 0.03, 0.04);
-      mixTone(samples, time, bass[step % 8], 0.16, "square", 0.08);
-      if (lead[step % 16]) mixTone(samples, time, lead[step % 16], 0.12, "square", 0.08);
+      if (!drop && (beat === 4 || beat === 12 || (fill && beat >= 8 && beat % 2 === 0))) {
+        mixTone(samples, time, 186, 0.05, "triangle", 0.06);
+        mixNoise(samples, time, 0.045, 0.055);
+      }
+      if (!drop && (busy || beat % 2 === 0)) {
+        mixNoise(samples, time, beat % 4 === 2 ? 0.04 : 0.018, beat % 4 === 2 ? 0.032 : 0.018);
+      }
+      if (fill && beat >= 12) mixNoise(samples, time, 0.035, 0.045);
+
+      const bass = basses[section][beat];
+      if (!drop && bass) mixTone(samples, time, bass, stepDur * 0.92, "square", 0.05);
+
+      const lead = leads[section][beat];
+      if (!drop && lead) {
+        mixTone(samples, time, lead, busy ? stepDur * 0.72 : stepDur * 1.25, "square", section === 3 ? 0.032 : 0.046);
+      }
+      if (!drop && beat % 4 === 0 && section > 0) {
+        mixTone(samples, time, lead ? lead / 2 : 262, 0.11, "triangle", 0.028);
+      }
+      if (drop && beat % 4 === 0) mixTone(samples, time, 52, 0.12, "sine", 0.11);
+      if (bar === 7 && beat >= 12) {
+        mixTone(samples, time, 494 + (beat - 12) * 36, 0.07, "square", 0.045);
+        mixNoise(samples, time, 0.025, 0.028);
+      }
     }
     wavCache.beat = encodeWavUrl(samples);
     return wavCache.beat;
@@ -708,6 +749,19 @@
       c.beginPath();
       c.ellipse(size * 0.08, size * 0.3, size * 0.22, size * 0.1, 0, 0, Math.PI * 2);
       c.stroke();
+    } else if (id === "stumble") {
+      drawBanana(c, size);
+      c.strokeStyle = "rgba(255,255,255,0.45)";
+      c.beginPath();
+      c.arc(-size * 0.2, size * 0.1, size * 0.22, 0.2, Math.PI * 0.9);
+      c.stroke();
+    } else if (id === "surge") {
+      c.fillStyle = "#7bdff2";
+      c.beginPath();
+      c.moveTo(-size * 0.36, -size * 0.12);
+      c.lineTo(-size * 0.82 - Math.sin(time * 24) * size * 0.1, 0);
+      c.lineTo(-size * 0.36, size * 0.12);
+      c.fill();
     }
   }
 
@@ -727,8 +781,11 @@
     if (racer.eventId === "slip") {
       return { rot: 0.7 + Math.sin(time * 16) * 0.12, y: 3, bob: false };
     }
-    if (racer.eventId === "boost") {
-      return { rot: -0.18, y: 0, bob: true };
+    if (racer.eventId === "boost" || racer.eventId === "surge") {
+      return { rot: racer.eventId === "surge" ? -0.28 : -0.18, y: racer.eventId === "surge" ? -4 : 0, bob: true };
+    }
+    if (racer.eventId === "stumble") {
+      return { rot: 1.15 + Math.sin(time * 16) * 0.18, y: 7, bob: false };
     }
     if (racer.eventId === "short") {
       return { rot: -0.1, y: -8 - Math.abs(Math.sin(time * 14)) * 6, bob: false };
@@ -894,22 +951,41 @@
     }));
   }
 
-  function nextEvent() {
-    if (!state.eventQueue.length) {
-      state.eventQueue = [...EVENTS];
-      for (let i = state.eventQueue.length - 1; i > 0; i -= 1) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [state.eventQueue[i], state.eventQueue[j]] = [state.eventQueue[j], state.eventQueue[i]];
-      }
+  function shuffle(list) {
+    const copy = [...list];
+    for (let i = copy.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
     }
-    return state.eventQueue.pop();
+    return copy;
   }
 
-  function applyEvent(racers, raceTime) {
+  function nextEvent() {
+    if (!state.eventQueue.length) state.eventQueue = shuffle(EVENTS);
+    return { ...state.eventQueue.pop() };
+  }
+
+  function heatEvent(event, heat) {
+    if (!heat) return event;
+    const scaled = { ...event };
+    if (scaled.speed < 1) {
+      scaled.speed = Math.max(0.015, scaled.speed * 0.75);
+      scaled.duration *= 1.15;
+      if (scaled.back) scaled.back *= 1.25;
+    } else {
+      scaled.speed *= 1.12;
+      scaled.duration *= 1.08;
+      if (scaled.jump) scaled.jump *= 1.2;
+    }
+    return scaled;
+  }
+
+  function applyEvent(racers) {
     const active = racers.filter((racer) => !racer.finished);
     if (!active.length) return;
     const racer = active[Math.floor(Math.random() * active.length)];
-    const event = nextEvent();
+    const lead = Math.max(...racers.map((item) => item.progress));
+    const event = heatEvent(nextEvent(), lead > 0.62);
     racer.speedMul = event.speed;
     racer.effectLeft = event.duration;
     racer.eventId = event.id;
@@ -970,8 +1046,8 @@
     state.eventQueue = [];
     let last = performance.now();
     let raceTime = 0;
-    let nextEventAt = 0.7 + Math.random() * 0.6;
-    const baseSpeed = 0.105;
+    let nextEventAt = 0.35 + Math.random() * 0.25;
+    const baseSpeed = 0.088;
 
     const frame = (now) => {
       if (!state.racing) return;
@@ -981,8 +1057,10 @@
       raceTime += dt;
 
       if (raceTime >= nextEventAt) {
-        applyEvent(racers, raceTime);
-        nextEventAt = raceTime + 0.65 + Math.random() * 0.7;
+        applyEvent(racers);
+        const lead = Math.max(...racers.map((racer) => racer.progress));
+        const wait = lead > 0.62 ? 0.32 + Math.random() * 0.24 : 0.42 + Math.random() * 0.3;
+        nextEventAt = raceTime + wait;
       }
 
       let finishedCount = 0;
@@ -1000,7 +1078,7 @@
             racer.eventText = "";
           }
         }
-        const wobble = 0.92 + Math.sin(raceTime * 3 + racer.seed) * 0.08;
+        const wobble = 0.86 + Math.sin(raceTime * 3 + racer.seed) * 0.14;
         racer.progress += baseSpeed * racer.speedMul * wobble * dt;
         if (racer.progress >= 1) {
           racer.progress = 1;
